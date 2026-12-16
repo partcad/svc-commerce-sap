@@ -1,0 +1,4 @@
+[flake8]
+# As PartCAD itself: black formats at 120 columns and owns line length.
+max-line-length = 120
+extend-ignore = E203

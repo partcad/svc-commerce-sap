@@ -1,0 +1,40 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # Once a week against strongtie.com and sick.com themselves: they are
+  # somebody else's websites, and the day they change shape is the day to know.
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # PartCAD's 'plugin_models', which the plugin imports wherever PartCAD
+      # runs it: from PartCAD's 'devel', since the first release that reads
+      # IFC files is 0.10.97.
+      - uses: actions/checkout@v4
+        with:
+          repository: partcad/partcad
+          ref: devel
+          path: partcad
+          sparse-checkout: src/partcad/wrappers
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # PyYAML for the tests that read partcad.yaml, as sap_commerce.py does to build an index.
+      - run: pip install pytest pyyaml
+      - name: pytest
+        env:
+          PARTCAD_WRAPPERS: ${{ github.workspace }}/partcad/src/partcad/wrappers
+          STRONGTIE_LIVE: ${{ github.event_name == 'schedule' && '1' || '' }}
+          SICK_LIVE: ${{ github.event_name == 'schedule' && '1' || '' }}
+        run: python -m pytest tests -p no:cacheprovider

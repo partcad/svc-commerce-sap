@@ -1,0 +1,208 @@
+# PartCAD package: catalogues served by SAP Commerce, as parts.
+#
+# Published as //pub/svc/commerce/sap. Its repository 'sap_commerce' is a
+# catalogue served by SAP Commerce's OCC API with everything that differs from
+# one site to the next a parameter; it is declared here with no site, to be
+# enriched ('type: enrich') by each catalogue that is served this way - in this
+# package (SICK, the child package 'sick') or in another one
+# (//pub/svc/commerce/simpson-strong-tie's 'us'). A catalogue's category tree
+# and its products are kept in catalogs/, which sap_commerce.py reads beside
+# itself. See the README.
+name: //pub/svc/commerce/sap
+
+desc: |
+  Catalogues of manufacturers whose sites are built on SAP Commerce, as PartCAD
+  parts: a part per product code, built from the product's own 3D model, by the
+  manufacturer's own categories. 'sap_commerce' is the plugin to enrich with a
+  site; 'sick' is SICK's sensors, safety systems and automation products.
+url: https://github.com/partcad/svc-commerce-sap
+
+# The first PartCAD whose model-site toolkit, 'plugin_models', serves IFC files.
+partcad: ">=0.10.97"
+
+# A product is bought, not made: its part names the vendor and what it is
+# ordered by, and its geometry is the manufacturer's model.
+manufacturable: false
+
+docs:
+  intro: |
+    `sap_commerce` serves a catalogue from a site built on SAP Commerce: SAP
+    Commerce's OCC API for a product, the site's own search of its CAD files
+    for its 3D model, and a category tree kept in the package (`catalogs/`)
+    for its categories and the products in them - each product in the one
+    category the site files it under, so that listing one asks the site
+    nothing. Everything that differs from one site to the next is a parameter:
+    declare an `enrich` of it.
+
+    `sick` is SICK's catalogue (sick.com): its products' STEP models, by SICK's
+    own categories, each part ordered by SICK's part number. Simpson
+    Strong-Tie's American range is another enrich of `sap_commerce`, in
+    //pub/svc/commerce/simpson-strong-tie.
+  usage: |
+    ```shell
+    pc list packages //pub/svc/commerce/sap/sick
+    pc list parts //pub/svc/commerce/sap/sick/detection-sensors/photoelectric-sensors/w12
+    pc search parts -P //pub/svc/commerce/sap/sick -k WL12-3P2431
+    pc info //pub/svc/commerce/sap/sick:WL12-3P2431
+    ```
+
+dependencies:
+  # The public index, when this package is the root - checked out on its own.
+  pub:
+    onlyInRoot: true
+    type: git
+    url: https://github.com/partcad/partcad-index.git
+  sick:
+    type: external
+    plugin: :sick
+    desc: SICK's products, by SICK's own categories, each built from its own STEP model.
+
+repositories:
+  # A catalogue served by SAP Commerce, with no site: enrich it. See
+  # sap_commerce.py for what each parameter is.
+  sap_commerce:
+    type: basic
+    path: sap_commerce.py
+    desc: A catalogue served by SAP Commerce (OCC), as a part per product code with a 3D model; enrich it with a site.
+    parameters:
+      api:
+        type: string
+        default: ""
+        desc: "The OCC API of the base site: https://<host>/occ/v2/<base site>."
+      name:
+        type: string
+        default: "sap-commerce"
+        desc: "A short name for the catalogue: its cache directory, its User-Agent, its messages."
+      title:
+        type: string
+        default: ""
+        desc: "Whose catalogue it is, as a part's description says."
+      storefront:
+        type: string
+        default: ""
+        desc: "The site whose pages the products are on: a product's page is this and its OCC 'url'."
+      vendor:
+        type: string
+        default: ""
+        desc: "The vendor a part is bought from by its product code ('vendor', 'sku'); empty for none."
+      packPattern:
+        type: string
+        default: ""
+        desc: "A regular expression whose first group is how many come in one of a product code."
+      countries:
+        type: string
+        default: ""
+        desc: "The users' countries the catalogue is for, separated by spaces; empty for everybody."
+      suppliers:
+        type: string
+        default: ""
+        desc: "The providers every product is quoted at, separated by spaces."
+      catalog:
+        type: string
+        default: ""
+        desc: "The product catalog and its version, '<catalog>/<version>', that the category tree is read from."
+      index:
+        type: string
+        default: ""
+        desc: "The file in the package that keeps the category tree, each product in one category: 'python3 sap_commerce.py index partcad.yaml <repository>' writes it. Without one the catalogue lists nothing."
+      modelSearch:
+        type: string
+        default: ""
+        desc: "The site's search of its 3D models: its URL, with {api} in it for the 'api'."
+      modelSyntax:
+        type: string
+        enum: [occ, plain]
+        default: "occ"
+        desc: "How the model search is asked: 'occ' ('<text>:relevance:<facet>:<value>') or 'plain' (the text)."
+      modelFirstPage:
+        type: int
+        default: 0
+        desc: "The number the model search gives its first page: 0 or 1."
+      modelQuery:
+        type: string
+        default: ""
+        desc: "What the model search is asked, 'name:value' separated by spaces, with {query} and {page} in it."
+      modelPageSize:
+        type: int
+        default: 10
+        desc: "How many results the model search answers a page with."
+      modelResults:
+        type: string
+        default: "results"
+        desc: "Where in its answer the model search's results are, as a dotted path."
+      modelPages:
+        type: string
+        default: "pagination.numberOfPages"
+        desc: "Where in its answer the model search says how many pages there are, as a dotted path."
+      modelName:
+        type: string
+        default: "name"
+        desc: "The field of a result that names it."
+      modelCode:
+        type: string
+        default: "^(.+)$"
+        desc: "A regular expression that reads the product code from that name: its group 'code', else its first; a group 'sku' is what the product is ordered by."
+      modelFiles:
+        type: string
+        default: ""
+        desc: "Where in a result its files are, as a dotted path, when a result is a product and not a file."
+      modelUrl:
+        type: string
+        default: "url"
+        desc: "The field of a result, or of one of its files, that is the file's URL; a relative one is on the storefront's host."
+      modelFormat:
+        type: string
+        default: ""
+        desc: "The facet, and the field of a result or of one of its files, that is a file's format."
+      modelFormats:
+        type: string
+        default: ""
+        desc: "The formats PartCAD reads, as the model search calls them: 'ifc:IFC stl:STL'."
+      modelFilter:
+        type: string
+        default: ""
+        desc: "Fields that narrow the model search to 3D models, 'field:value ...': facets the search is asked for ('occ'), and fields every result has to hold, as a dotted path."
+      modelScale:
+        type: string
+        default: ""
+        desc: "What files of a format are scaled by to be the product's size: 'stl:25.4' for inches."
+      formats:
+        type: string
+        default: ""
+        desc: The formats to draw a product in, best first; empty is every format the site has, best first.
+      source:
+        type: string
+        default: auto
+        enum: [auto, original, preview]
+        desc: Which of a product's models; a SAP Commerce site has no simplified ones, so 'auto' or 'original'.
+
+  # SICK (sick.com): SAP Commerce answers a product by its code, and its
+  # catalogue and downloads are a FactFinder search, which its pages ask in the
+  # browser. A product's CAD files are one download record of that search,
+  # named '<type code> | <part number>', listing its files - STEP, IGES and
+  # more - on sick.com. The tree of its categories and the products with a CAD
+  # download in each is catalogs/sick.json, which tools/sick_index.py writes.
+  sick:
+    type: enrich
+    source: sap_commerce
+    desc: Serves SICK's products from sick.com, by SICK's categories, as a part per type code built from its STEP model.
+    with:
+      api: https://www.sick.com/occ/v2/us
+      name: sick
+      title: SICK
+      storefront: https://www.sick.com/us/en
+      vendor: sick
+      index: catalogs/sick.json
+      modelSearch: https://www.sick.com/api/fact-finder/search/enUS-sick
+      modelSyntax: plain
+      modelFirstPage: 1
+      modelQuery: "query:{query} page:{page} hitsPerPage:24 filter:DefType:Download filter:DefCategoryPath:Support/Downloads/CAD"
+      modelPageSize: 24
+      modelResults: hits
+      modelPages: paging.pageCount
+      modelName: masterValues.DefName
+      modelCode: "^(?P<code>[^ |]+) [|] (?P<sku>[0-9]+)$"
+      modelFiles: masterValues.DownloadJson
+      modelUrl: DefUrl
+      modelFormat: Format
+      modelFormats: step:STEP iges:IGS
