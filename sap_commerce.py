@@ -59,6 +59,16 @@ A catalogue may be for some countries only (``countries``): to anybody else,
 by the country PartCAD tells every plugin (``request["userInfo"]["country"]``),
 it is empty, and says why.
 
+**A product whose model PartCAD would not take as a part is left out**: one
+whose model is two solids, or no solid, or faces that bound none - whatever
+PartCAD's own judgement of a part ('wrapper_common.solid_problems') finds, or
+more than the one solid a part is. The index says which, under ``refused``,
+each with why and when it was found (``{"<code>": {"reason": ..., "checked":
+...}}``); such a product is in no listing and no search, and naming it is
+refused with that reason. ``tools/check_parts.py`` builds products with
+PartCAD and adds the ones it refuses; ``python3 sap_commerce.py index`` keeps
+the list of the index it rebuilds. Take a product out once its model is right.
+
 This script depends on nothing but PartCAD's 'plugin_models' toolkit.
 """
 
@@ -78,7 +88,8 @@ import plugin_models as pm
 # 'Site.VERSION'. Raise it with any change to what is answered.
 #
 # v1: a part per product code with a 3D model; the category tree from 'index'.
-CACHE_VERSION = 1
+# v2: the products the index refuses are left out.
+CACHE_VERSION = 2
 # The shape of an index file, which a reader refuses when it is not this.
 INDEX_FORMAT = 1
 HOMEPAGE = "https://github.com/partcad/svc-commerce-sap"
@@ -304,6 +315,38 @@ def index_path(settings, base=None):
     return os.path.join(base or HERE, settings.index)
 
 
+def write_index(index, path):
+    """Write an index - or any JSON object of the kind, such as a list of refused products - to 'path'.
+
+    A line per field, and a line per entry of a field that is an object - a
+    category, a part, a refused product - in the order product codes sort in:
+    so that a rebuilt index, or one more product refused, is a diff to read.
+    Every writer of an index writes it so (the 'index' command,
+    tools/check_parts.py, and the scripts of catalogues not built from OCC).
+    """
+    keys = sorted(index)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("{\n")
+        for n, key in enumerate(keys):
+            value, end = index[key], "," if n < len(keys) - 1 else ""
+            if not isinstance(value, dict) or not value:
+                f.write(" %s: %s%s\n" % (json.dumps(key), json.dumps(value, sort_keys=True, ensure_ascii=False), end))
+                continue
+            f.write(" %s: {\n" % json.dumps(key))
+            entries = sorted(value.items(), key=lambda item: natural(item[0]))
+            for m, (name, entry) in enumerate(entries):
+                f.write(
+                    "  %s: %s%s\n"
+                    % (
+                        json.dumps(name, ensure_ascii=False),
+                        json.dumps(entry, sort_keys=True, ensure_ascii=False),
+                        "," if m < len(entries) - 1 else "",
+                    )
+                )
+            f.write(" }%s\n" % end)
+        f.write("}\n")
+
+
 def read_index(path):
     """The index at 'path', or None where there is none to read; raises Misconfigured for one that is wrong."""
     try:
@@ -374,6 +417,19 @@ class Catalogue(pm.Site):
         if not isinstance(index, dict) or index.get("format") != INDEX_FORMAT:
             raise Misconfigured("sap-commerce: %s is not an index of format %d" % (url, INDEX_FORMAT))
         return index
+
+    def refused(self):
+        """{product code: why its model is not a part}, from the index's 'refused'."""
+        found = {}
+        for code, entry in ((self.index() or {}).get("refused") or {}).items():
+            reason = entry.get("reason") if isinstance(entry, dict) else entry
+            found[code] = str(reason or "PartCAD does not take its model as a part")
+        return found
+
+    def unrefused(self, codes):
+        """'codes' without the ones the index refuses."""
+        refused = self.refused()
+        return [code for code in codes if code not in refused]
 
     def where(self):
         """{product code: the child package it is listed in}, from the index."""
@@ -514,6 +570,12 @@ class Catalogue(pm.Site):
 
     def model(self, model_id):
         code = (model_id or "").strip()
+        refused = self.refused()
+        why = refused.get(code) or next((r for c, r in refused.items() if c.casefold() == code.casefold()), None)
+        if why is not None:
+            raise pm.NotFound(
+                "%s: %s %s is left out of the catalogue: %s" % (self.NAME, self.settings.title, model_id, why)
+            )
         query = self.query(code, self.settings.filters)
         found = [r for r in self.models_found(query, max_pages=MODEL_PAGES) if (self.code_of(r) or "") == code]
         if not found:
@@ -606,7 +668,7 @@ class Catalogue(pm.Site):
         index = self.index() or {}
         parts, products = index.get("parts") or {}, index.get("products") or {}
         found = {}
-        for code in codes:
+        for code in self.unrefused(codes):
             known = parts.get(code)
             if not known:
                 continue
@@ -685,7 +747,7 @@ class Catalogue(pm.Site):
             meta["desc"] = "%s's '%s': %d products with 3D models%s." % (
                 self.TITLE,
                 entry.get("name") or subfolder,
-                len(entry.get("parts") or []),
+                len(self.unrefused(entry.get("parts") or [])),
                 ", in %d categories below" % len(entry.get("children") or []) if entry.get("children") else "",
             )
             page = self.page_of(entry.get("url"))
@@ -989,10 +1051,15 @@ def main(argv):
         return 2
     catalogue = Catalogue({"parameters": {}}, settings, index_dir=HERE)
     index = catalogue.build_index(log=lambda line: print(line, file=sys.stderr))
-    with open(path, "w", encoding="utf-8") as f:
-        # A line per entry, so that a rebuilt index is a diff to read.
-        json.dump(index, f, indent=1, sort_keys=True, ensure_ascii=False)
-        f.write("\n")
+    # What was found not to be a part is still not one: the list is kept.
+    try:
+        previous = read_index(path) or {}
+    except Misconfigured:
+        previous = {}
+    if previous.get("refused"):
+        index["refused"] = previous["refused"]
+        print("%s: %d refused products kept" % (path, len(index["refused"])), file=sys.stderr)
+    write_index(index, path)
     print("%s: %d categories, %d parts" % (path, len(index["packages"]) - 1, len(index["parts"])), file=sys.stderr)
     return 0
 

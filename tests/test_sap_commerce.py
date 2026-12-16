@@ -387,8 +387,65 @@ def test_a_part_s_file(ask):
 def test_the_plugin_says_who_it_is(ask, site):
     ask("objects/part/BRK100")
     assert site.user_agents == {
-        "Mozilla/5.0 (compatible; PartCAD-maker/1; +https://github.com/partcad/svc-commerce-sap)"
+        "Mozilla/5.0 (compatible; PartCAD-maker/2; +https://github.com/partcad/svc-commerce-sap)"
     }
+
+
+# --- what PartCAD would not take as a part ---------------------------------------------
+
+REFUSED = {
+    "BRK200": {"reason": "its model is 2 solids, and a part is one", "checked": "2026-12-16"},
+    "ODD9": "it has faces that belong to no solid",
+}
+
+
+@pytest.fixture
+def refusing(index, site, parameters):
+    site.files[INDEX_URL] = json.dumps(dict(index, refused=REFUSED)).encode("utf-8")
+    return asker(parameters)
+
+
+def test_a_product_whose_model_is_no_part_is_left_out_and_said_why(refusing, site):
+    ask = refusing
+    assert list(ask("objects/part", ANGLES)) == ["BRK100"]
+    assert "ODD9" not in ask("objects/part", "other") and "PIN12-B50" in ask("objects/part", "other")
+    assert ask("meta", ANGLES)["desc"].startswith("Maker's 'Angle Brackets': 1 products with 3D models")
+    assert list(ask("search/part?q=brk")) == ["BRK100"]
+    assert ask("objects/part/BRK200") is None
+    assert pm.refusal()["message"].endswith(
+        "Maker BRK200 is left out of the catalogue: its model is 2 solids, and a part is one"
+    )
+    assert ask("objects/part/odd9") is None
+    assert "left out of the catalogue: it has faces that belong to no solid" in pm.refusal()["message"]
+    # Refused from the index alone: the site is not asked.
+    assert site.requested == [INDEX_URL]
+
+
+def test_rebuilding_the_index_keeps_what_was_refused(site, sap, tmp_path, capsys):
+    import yaml
+
+    config = tmp_path / "partcad.yaml"
+    enrich = {"type": "enrich", "source": "//pub/svc/commerce/sap:sap_commerce", "with": OCC}
+    config.write_text(yaml.safe_dump({"repositories": {"maker": enrich}}), encoding="utf-8")
+    out = tmp_path / "maker.json"
+    out.write_text(json.dumps({"format": 1, "packages": {}, "parts": {}, "refused": REFUSED}), encoding="utf-8")
+    assert sap["main"](["sap_commerce.py", "index", str(config), "maker", str(out)]) == 0
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert written["refused"] == REFUSED and "BRK200" in written["parts"]
+    assert "2 refused products kept" in capsys.readouterr().err
+
+
+def test_an_index_is_written_a_line_per_entry(index, sap, tmp_path):
+    path = tmp_path / "index.json"
+    sap["write_index"](dict(index, refused=REFUSED), str(path))
+    text = path.read_text(encoding="utf-8")
+    assert json.loads(text) == json.loads(json.dumps(dict(index, refused=REFUSED)))
+    lines = text.splitlines()
+    assert lines[0] == "{" and lines[-1] == "}"
+    parts = [line.split('"')[1] for line in lines if line.startswith('  "') and '"files"' in line]
+    # Every part on a line of its own, in the order product codes sort in.
+    assert parts == sorted(index["parts"], key=sap["natural"])
+    assert '  "BRK200": {"checked": "2026-12-16", "reason": "its model is 2 solids, and a part is one"},' in lines
 
 
 # --- where the tree is ------------------------------------------------------------------

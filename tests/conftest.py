@@ -1,5 +1,5 @@
 #
-# svc-commerce-simpson-strong-tie, 2026
+# svc-commerce-sap, 2026
 #
 # Licensed under Apache License, Version 2.0.
 #

@@ -104,9 +104,46 @@ That places each product code in the category of its product's page - asked
 of `products/<code>`, else found by the site's product search as the product
 whose name has a model number that begins the code (`HD` for `HD2-S1.5`, and
 not `HDE`) - puts what it cannot place in `other`, and writes a line per
-package and per part, so that a rebuilt tree is a diff to read. A site whose
+package and per part, so that a rebuilt tree is a diff to read (as every writer
+of an index does: `sap_commerce.write_index`). A site whose
 catalogue is not OCC's has a script of its own, in its package (SICK's
 `tools/sick_index.py`).
+
+## Products whose model is no part
+
+A product whose 3D model PartCAD would not take as a part is left out of its
+catalogue: a model that is two solids or more, or holds faces that belong to no
+solid, an open solid, one OCCT finds invalid, or no solid at all - what
+PartCAD's own judgement of every part it builds
+(`wrapper_common.solid_problems`) finds, and one rule more, that a part is one
+solid. The index says which, under `refused`, each with why, when it was found
+and the part that was built:
+
+```json
+"refused": {
+  "BRK200": {"checked": "2026-12-16", "part": "//pub/svc/commerce/maker/angles:BRK200", "reason": "its model is 2 solids, and a part is one"}
+}
+```
+
+Such a product is in no listing and no search, and naming it is refused with
+that reason. Rebuilding the index keeps the list. Nobody guesses at it:
+`tools/check_parts.py` builds products with PartCAD - the `partcad` it runs
+with - judges each, and adds the ones it refuses:
+
+```shell
+# From a checkout of partcad-index whose svc/commerce/partcad.yaml points the
+# catalogue's package at its checkout ('type: local').
+python3 tools/check_parts.py --root ../partcad-index --into ../svc-commerce-sick/catalogs/sick.json \
+    --index ../svc-commerce-sick/catalogs/sick.json --package //pub/svc/commerce/sick/products --sample 100
+```
+
+`--codes` checks named products, `--sample` that many at random, and parts can
+be named outright (`//pub/...:<code>`, or `@<file>` of them), into a list a
+plugin of another kind reads (Simpson Strong-Tie's European range,
+`refused.json`). A product that could not be built for any other reason - a
+download that failed - is said and not refused. A refused product is not
+served, so to check one again, take it out of the list first; take it out for
+good once the site's model is right.
 
 ## Other sites
 
