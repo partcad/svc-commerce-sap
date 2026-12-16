@@ -5,8 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Once a week against strongtie.com and sick.com themselves: they are
-  # somebody else's websites, and the day they change shape is the day to know.
+  # Once a week against strongtie.com itself: it is somebody else's website,
+  # and the day it changes shape is the day to know.
   schedule:
     - cron: "17 5 * * 1"
 
@@ -36,5 +36,4 @@ jobs:
         env:
           PARTCAD_WRAPPERS: ${{ github.workspace }}/partcad/src/partcad/wrappers
           STRONGTIE_LIVE: ${{ github.event_name == 'schedule' && '1' || '' }}
-          SICK_LIVE: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: python -m pytest tests -p no:cacheprovider

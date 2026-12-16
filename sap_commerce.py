@@ -91,8 +91,8 @@ PARAMETERS = {
     "countries": "The users' countries the catalogue is for, separated by spaces; empty for everybody.",
     "suppliers": "The providers every product is quoted at, separated by spaces.",
     "catalog": "The product catalog and its version, '<catalog>/<version>', that the category tree is read from.",
-    "index": "The file in the package that keeps the category tree, each product in one category: "
-    "'python3 sap_commerce.py index partcad.yaml <repository>' writes it. Without one the catalogue lists nothing.",
+    "index": "What keeps the category tree, each product in one category: a file in this package, or the https URL "
+    "of one an enrich in another package publishes. Without one the catalogue lists nothing.",
     "modelSearch": "The site's search of its 3D models: its URL, with {api} in it for the 'api'.",
     "modelSyntax": "How the model search is asked: 'occ' ('<text>:relevance:<facet>:<value>') or 'plain' (the text).",
     "modelFirstPage": "The number the model search gives its first page: 0 or 1.",
@@ -288,11 +288,15 @@ class Settings:
 
 
 def index_path(settings, base=None):
-    """Where the index file is: the package's directory, which is this script's."""
+    """Where the index is: a file in this package's directory, which is this script's, or the https URL it is at."""
     if not settings.index:
         return None
+    if settings.index.startswith("https://"):
+        return settings.index
     if os.path.isabs(settings.index) or ".." in settings.index.replace("\\", "/").split("/"):
-        raise Misconfigured("sap-commerce: 'index' is a file in the package, not '%s'" % settings.index)
+        raise Misconfigured(
+            "sap-commerce: 'index' is a file in this package or an https URL, not '%s'" % settings.index
+        )
     return os.path.join(base or HERE, settings.index)
 
 
@@ -335,13 +339,37 @@ class Catalogue(pm.Site):
     # -- the index --
 
     def index(self):
-        """The category tree the package keeps, or None."""
+        """The category tree, or None: a file in this package, or, for an enrich in another package, its URL.
+
+        An enrich's plugin runs in the package that declares the plugin, and a
+        file in the package that enriches it is not there to read: such a
+        package names its index by the URL it is published at (its repository's
+        raw file), which is fetched and kept for a day.
+        """
         if self._index is False:
             path = index_path(self.settings, self._index_dir)
-            self._index = read_index(path) if path else None
+            if path and path.startswith("https://"):
+                self._index = self.fetched_index(path)
+            else:
+                self._index = read_index(path) if path else None
             if path and self._index is None:
                 pm.warn("%s: there is no index %s; the catalogue lists nothing" % (self.NAME, path))
         return self._index
+
+    def fetched_index(self, url):
+        """The index at 'url', or None where there is none."""
+        try:
+            index = self.http.json(
+                url,
+                "the index of %s's catalogue" % self.TITLE,
+                ttl=pm.DAY,
+                valid=lambda value: isinstance(value, dict) and value.get("format") == INDEX_FORMAT,
+            )
+        except pm.NotFound:
+            return None
+        if not isinstance(index, dict) or index.get("format") != INDEX_FORMAT:
+            raise Misconfigured("sap-commerce: %s is not an index of format %d" % (url, INDEX_FORMAT))
+        return index
 
     def where(self):
         """{product code: the child package it is listed in}, from the index."""
@@ -938,8 +966,12 @@ def parameters_from(config_path, repository):
 
 
 def main(argv):
-    """python3 sap_commerce.py index <partcad.yaml> <repository>: write the repository's index, in catalogs/ here."""
-    if len(argv) != 4 or argv[1] != "index":
+    """python3 sap_commerce.py index <partcad.yaml> <repository> [<file>]: write the repository's index.
+
+    To its 'index' in this package, or to <file> - for an index another package
+    publishes at a URL, the file in that package's checkout.
+    """
+    if len(argv) not in (4, 5) or argv[1] != "index":
         print(main.__doc__, file=sys.stderr)
         return 2
     config_path, repository = argv[2], argv[3]
@@ -947,9 +979,12 @@ def main(argv):
     if settings.missing() or not settings.index:
         print("%s: '%s' sets no %s" % (config_path, repository, ", ".join(settings.missing() or ["index"])))
         return 2
+    path = argv[4] if len(argv) == 5 else index_path(settings, HERE)
+    if path.startswith("https://"):
+        print("%s: its index is at %s; name the file to write it to" % (repository, path), file=sys.stderr)
+        return 2
     catalogue = Catalogue({"parameters": {}}, settings, index_dir=HERE)
     index = catalogue.build_index(log=lambda line: print(line, file=sys.stderr))
-    path = index_path(settings, HERE)
     with open(path, "w", encoding="utf-8") as f:
         # A line per entry, so that a rebuilt index is a diff to read.
         json.dump(index, f, indent=1, sort_keys=True, ensure_ascii=False)

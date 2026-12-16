@@ -149,6 +149,8 @@ class FakeOcc:
         self.drawings = list(DRAWINGS)
         self.requested = []
         self.user_agents = set()
+        # Files published elsewhere, by URL.
+        self.files = {}
 
     @staticmethod
     def answer(status, value):
@@ -169,6 +171,8 @@ class FakeOcc:
         self.user_agents.add(http.user_agent)
         parts = urllib.parse.urlsplit(url)
         params = dict(urllib.parse.parse_qsl(parts.query))
+        if url in self.files:
+            return pm.Response(200, {"Content-Type": "application/json"}, self.files[url], url)
         if url.startswith(FILES):
             return pm.Response(200, {}, b"ISO-10303-21; " + parts.path.encode(), url)
         path = parts.path[len(urllib.parse.urlsplit(API).path) :]
@@ -313,7 +317,6 @@ def test_every_parameter_is_declared_and_described(sap):
     config = yaml.safe_load((PACKAGE / "partcad.yaml").read_text(encoding="utf-8"))
     declared = config["repositories"]["sap_commerce"]["parameters"]
     assert set(declared) == set(sap["PARAMETERS"]) | {"formats", "source"}
-    assert set(config["repositories"]["sick"]["with"]) <= set(declared)
     assert set(STRONGTIE) <= set(declared)
     for name, text in sap["PARAMETERS"].items():
         assert declared[name]["desc"] == text, name
@@ -342,7 +345,7 @@ def test_the_plugin_as_declared_serves_no_site(site, tmp_path):
         ({"modelQuery": "format:json"}, "asks the model search for {query}"),
         ({"catalog": "only"}, "'<catalog>/<version>'"),
         ({"name": "Not A Name"}, "letters, digits and dashes"),
-        ({"index": "../elsewhere.json"}, "a file in the package"),
+        ({"index": "../elsewhere.json"}, "a file in this package or an https URL"),
     ],
 )
 def test_a_parameter_that_cannot_be_what_it_says(package, parameters, wrong, said):
@@ -543,6 +546,26 @@ def test_an_index_of_another_format(package, parameters):
     ask = asker(package / "sap_commerce.py", parameters)
     assert ask("deps") is None
     assert "build it again" in pm.refusal()["message"]
+
+
+def test_an_index_another_package_publishes_at_a_url(package, parameters, site):
+    """An enrich in another package cannot hand this one a file: it names its index by URL."""
+    url = "https://raw.githubusercontent.com/example/catalogue/main/catalogs/index.json"
+    index = (package / "catalogs" / "strongtie-us.json").read_bytes()
+    os.remove(package / "catalogs" / "strongtie-us.json")
+    site.files[url] = index
+    ask = asker(package / "sap_commerce.py", dict(parameters, index=url))
+    assert ask("deps") == ["connectors", "fasteners", "other"]
+    assert list(ask("objects/part", "fasteners/strong-drive-exterior-wood-screws")) == ["SDWS22600DB"]
+    # Fetched once, and kept for a day.
+    assert site.requested.count(url) == 1
+
+
+def test_an_index_url_that_is_not_there(package, parameters, site, capsys):
+    url = "https://raw.githubusercontent.com/example/catalogue/main/catalogs/none.json"
+    ask = asker(package / "sap_commerce.py", dict(parameters, index=url))
+    assert ask("deps") == [] and ask("objects/part") == {}
+    assert "there is no index %s" % url in capsys.readouterr().err
 
 
 def test_caps_and_the_command_line(sap, tmp_path, capsys):

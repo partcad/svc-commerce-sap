@@ -7,16 +7,28 @@ what the manufacturer orders it by.
 
 | Catalogue                                   | Declared in                              | Products with 3D models | Categories |
 |---------------------------------------------|------------------------------------------|-------------------------|------------|
-| `//pub/svc/commerce/sap/sick`               | this package (`sick`)                    | 36,649 (STEP, IGES)     | 570        |
 | `//pub/svc/commerce/simpson-strong-tie/us`  | [Simpson Strong-Tie's package](https://github.com/partcad/svc-commerce-simpson-strong-tie) (`strongtie_us`) | 3,620 (IFC, STL) | 161 |
+| `//pub/svc/commerce/sick/products`          | [SICK's package](https://github.com/partcad/svc-commerce-sick) (`sick`) | 36,649 (STEP, IGES) | 570 |
 
 ## Usage
 
-```shell
-pc list packages //pub/svc/commerce/sap/sick
-pc list parts //pub/svc/commerce/sap/sick/detection-sensors/photoelectric-sensors/w12
-pc search parts -P //pub/svc/commerce/sap/sick -k WL12-3P2431
-pc info //pub/svc/commerce/sap/sick/detection-sensors/photoelectric-sensors/w12:WL12-3P2431
+A catalogue is an `enrich` of this package's `sap_commerce`, in the package of
+the manufacturer it is of:
+
+```yaml
+repositories:
+  sick:
+    type: enrich
+    source: //pub/svc/commerce/sap:sap_commerce
+    with:
+      api: https://www.sick.com/occ/v2/us
+      index: https://raw.githubusercontent.com/partcad/svc-commerce-sick/main/catalogs/sick.json
+      modelSearch: https://www.sick.com/api/fact-finder/search/enUS-sick
+      ...
+dependencies:
+  products:
+    type: external
+    plugin: :sick
 ```
 
 ## One plugin, enriched by each site
@@ -32,7 +44,7 @@ and some sites keep their catalogue in a search beside OCC, too.
 
 So `sap_commerce.py` takes everything that differs from one site to the next
 as a parameter, and is declared here once, as `sap_commerce`, with no site:
-each catalogue is an `enrich` of it, in this package or in another one. A value
+each catalogue is an `enrich` of it, in the manufacturer's package. A value
 in a `with:` cannot hold `,`, `;` or `=` - they spell a part's parameters in its
 name - so a list is separated by blanks and a pair by a colon.
 
@@ -45,7 +57,7 @@ name - so a list is separated by blanks and a pair by a colon.
 | `countries` | the users' countries it is for; empty for everybody | `US` | |
 | `suppliers` | the providers its products are quoted at | Home Depot's and Lowe's | |
 | `catalog` | the OCC catalog the tree is read from | `sstb2bProductCatalog/Online` | |
-| `index` | the file here that keeps the tree | `catalogs/strongtie-us.json` | `catalogs/sick.json` |
+| `index` | the file here, or the URL elsewhere, that keeps the tree | `catalogs/strongtie-us.json` | `https://raw.githubusercontent.com/partcad/svc-commerce-sick/main/catalogs/sick.json` |
 | `modelSearch`, `modelQuery` | the site's search of its 3D models, and what it is asked (`name:value`, with `{query}` and `{page}`) | `{api}/aggregatedSearch`, `v:{query} format:json page:{page} ...` | `https://www.sick.com/api/fact-finder/search/enUS-sick`, `query:{query} page:{page} filter:DefType:Download ...` |
 | `modelSyntax`, `modelFirstPage` | how the search is asked - OCC's `<text>:relevance:<facet>:<value>`, or the text - and its first page's number | `occ`, `0` | `plain`, `1` |
 | `modelResults`, `modelPages`, `modelPageSize` | where its answer's results and page count are | `brResults.drawing.searchPageData.results`, ... | `hits`, `paging.pageCount`, `24` |
@@ -61,10 +73,10 @@ site's own number for it (`vendor`, `sku`), and with the product's page as its
 are always the site's own; a catalogue for some countries only is empty to
 anybody else, by the country PartCAD tells every plugin, and says why.
 
-## The category tree, kept here
+## The category tree, kept with the catalogue
 
-A catalogue of thousands of products is a category tree, and it is kept in this
-package, in `catalogs/`: the site's categories that have products with 3D
+A catalogue of thousands of products is a category tree, and it is kept as a
+file (`index`): the site's categories that have products with 3D
 models, each such product in **one** of them only - the category the site files
 it under - with what it is ordered by, its page, and its model's files or
 formats. A child package is a category; listing one asks the site nothing, and
@@ -72,41 +84,30 @@ neither does a search, which is answered from the file. Without an index a
 catalogue is flat: it lists nothing, and names and finds any code the model
 search knows.
 
+An enrich's plugin runs in the package that declares the plugin - this one -
+and a file in the package that enriches it is not there to read. So a
+catalogue's index is either a file here, in `catalogs/` (Simpson Strong-Tie's
+American range), or published by the catalogue's own package and named by its
+URL (SICK's, the raw file of `catalogs/sick.json` in its repository), which is
+fetched and kept for a day.
+
 An index is written once, and again when the site's range changes:
 
 ```shell
 # A site whose catalogue is OCC's: its category tree, and every 3D model its search has.
 python3 sap_commerce.py index ../svc-commerce-simpson-strong-tie/partcad.yaml strongtie_us
-# SICK, whose catalogue is its FactFinder search: every current variant with a CAD download.
-python3 tools/sick_index.py
+# The same, for an index published elsewhere: name the file to write.
+python3 sap_commerce.py index <partcad.yaml> <repository> <its catalogs/index.json>
 ```
+
+A site whose catalogue is not OCC's has a script of its own, in its package
+(SICK's `tools/sick_index.py`).
 
 The first places each product code in the category of its product's page -
 asked of `products/<code>`, else found by the site's product search as the
 product whose name has a model number that begins the code (`HDU` for
 `HDU2-SDS2.5`) - and puts what it cannot place in `other`. Both write a line per
 package and per part, so that a rebuilt index is a diff to read.
-
-## SICK
-
-`//pub/svc/commerce/sap/sick` is SICK's catalogue: its current products that
-have a 3D model, by SICK's own categories - `detection-sensors`,
-`safety`, `motion-control-sensors`, `lidar-and-radar-sensors` and seven more,
-down to the product family (`detection-sensors/photoelectric-sensors/w12`) -
-each a part by its type code (`WL12-3P2431`), ordered by SICK's part number
-(`sku: 1041436`), and built from SICK's STEP model of it, or its IGES model
-where it has no STEP one.
-
-sick.com is built on SAP Commerce, but its OCC API answers a product by its
-code and nothing else: its catalogue, its search and its downloads are a
-FactFinder search (`/api/fact-finder/search/enUS-sick`), which its pages ask
-in the browser. A product's CAD files are one download record of that search,
-named `<type code> | <part number>`, listing its files on sick.com - STEP,
-IGES, SolidWorks, Parasolid, SAT, DXF - which download without a sign-in. Of
-SICK's 56,720 current variants, 37,189 have such a record; `tools/sick_index.py`
-reads them all at four seconds a page, as sick.com's robots.txt asks, and keeps
-36,649 (the rest have a type code a part's name cannot hold, or repeat one).
-SICK sells everywhere, so the catalogue is for everybody.
 
 ## Other sites
 
@@ -119,15 +120,16 @@ others turned automated requests away before saying what they run.
 ## Development
 
 The tests run `sap_commerce.py` the way PartCAD does, against sites made up in
-the shape strongtie.com's OCC API and sick.com's search answer in, and ask
-neither for anything; they also hold every index in `catalogs/` to its shape.
+the shape strongtie.com's OCC API answers in, and ask it for nothing; they also
+hold every index in `catalogs/` to its shape. SICK's package tests the plugin
+the way SICK enriches it.
 They need PartCAD's `plugin_models`, which they find in an installed `partcad`,
 in `$PARTCAD_WRAPPERS`, or in a PartCAD checkout beside this one:
 
 ```shell
 $ pip install pytest pyyaml
 $ python -m pytest tests
-$ STRONGTIE_LIVE=1 SICK_LIVE=1 python -m pytest tests   # and against strongtie.com and sick.com
+$ STRONGTIE_LIVE=1 python -m pytest tests   # and against strongtie.com
 ```
 
 ## License
