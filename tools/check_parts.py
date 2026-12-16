@@ -147,7 +147,9 @@ async def as_assembly(part, errors):
         if assembly is None:
             return None, "read as an assembly, it could not be built"
         try:
-            await assembly.get_wrapped(ctx)
+            # Instantiated, not only built: what is built may come from the
+            # cache, which keeps the shape and not the parts it is made of.
+            await assembly.do_instantiate()
         except Exception as e:  # pylint: disable=broad-except
             return None, "read as an assembly, it could not be built: %s" % e
         parts = leaves(assembly)
