@@ -3,21 +3,20 @@
 #
 # Licensed under Apache License, Version 2.0.
 #
-"""Tests of sap_commerce.py, the SAP Commerce catalogue, as Simpson Strong-Tie's American range enriches it.
+"""Tests of sap_commerce.py, the SAP Commerce catalogue, against sites made up for them.
 
-The site is a fake that answers the way strongtie.com's OCC API does - its
-drawing finder, its products, its search and its category tree - so nothing is
-asked of strongtie.com. The parameters are the ones
-//pub/svc/commerce/simpson-strong-tie gives its enrich, 'strongtie_us'.
-test_sick.py is the same plugin as this package's own 'sick' enriches it.
+Two kinds of site, as a catalogue's enrich describes it: one whose CAD search
+is asked in OCC's syntax and answers a file per result ('occ'), and one whose
+search is asked for the text and answers a product per result, listing its
+files ('plain'). Both are fakes of an example manufacturer, so nothing is asked
+of anybody. The tests of a real catalogue are in the package that enriches
+this one.
 """
 
 import base64
 import json
-import os
 import pathlib
 import runpy
-import shutil
 import urllib.parse
 
 import plugin_models as pm
@@ -25,310 +24,239 @@ import pytest
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = PACKAGE / "sap_commerce.py"
-API = "https://api-ordering.strongtie.com/occ/v2/sstpim"
-FILES = "https://ssttoolbox.widen.net/content"
+API = "https://api.example.com/occ/v2/shop"
+FILES = "https://assets.example.com/cad"
+INDEX_URL = "https://raw.githubusercontent.com/example/maker/main/catalogs/index.json"
+
+# The parameters an enrich gives the plugin, for the 'occ' site.
+OCC = {
+    "api": API,
+    "name": "maker",
+    "title": "Maker",
+    "storefront": "https://www.example.com",
+    "vendor": "maker",
+    "packPattern": r"-B(\d+)$",
+    "countries": "US CA",
+    "suppliers": "//pub/svc/commerce/store:store",
+    "catalog": "makerCatalog/Online",
+    "index": INDEX_URL,
+    "modelSearch": "{api}/cadSearch",
+    "modelQuery": "q:{query} page:{page} format:json",
+    "modelPageSize": 10,
+    "modelResults": "data.results",
+    "modelPages": "data.pagination.pages",
+    "modelName": "title",
+    "modelCode": r"^(.+?) 3D Model$",
+    "modelUrl": "url",
+    "modelFormat": "fileType",
+    "modelFormats": "step:STEP stl:STL",
+    "modelFilter": "dimension:3D",
+    "modelScale": "stl:25.4",
+}
 
 
-def drawing(code, fmt, dimension="3D", name=None):
-    stem = "C_%s_3D_CAD_MULT_Prod" % code.replace(" ", "_")
-    ext = fmt.lower()
+def result(code, fmt, dimension="3D", title=None):
     return {
-        "id": "%s_%s" % (stem, ext),
-        "drawingName": name or "%s Multi View (3d)" % code,
-        "drawingDimension": dimension,
+        "title": title or "%s 3D Model" % code,
+        "dimension": dimension,
         "fileType": fmt,
-        "url": "%s/%s/original/%s.%s?u=cjmyin&download=true" % (FILES, code.lower()[:10], stem, ext),
+        "url": "%s/%s/%s.%s?download=1" % (FILES, code.lower(), code.replace(" ", "_"), fmt.lower()),
     }
 
 
-# The drawing finder: two formats of most products, a 2D drawing to be left
-# out, and a 3D model with a name of another kind.
-DRAWINGS = [
-    drawing("LUS26", "IFC"),
-    drawing("LUS26", "STL"),
-    drawing("LUS28", "IFC"),
-    drawing("HDU2-SDS2.5", "IFC"),
-    drawing("HDU4-SDS2.5", "IFC"),
-    drawing("H2.5A", "IFC"),
-    drawing("H2.5A", "STL"),
-    drawing("SDWS22600DB", "IFC"),
-    drawing("SSTB16-R50", "IFC"),
-    drawing("ZZTOP9", "STL"),
-    drawing("LUS26", "DWG", dimension="2D", name="LUS26 Plan View"),
-    drawing("NOTAPRODUCT", "IFC", name="A rendering of everything"),
+RESULTS = [
+    result("BRK100", "STEP"),
+    result("BRK100", "STL"),
+    result("BRK200", "STEP"),
+    result("HD2-S1.5", "STEP"),
+    result("HD4-S1.5", "STEP"),
+    result("P2.5A", "STEP"),
+    result("PIN12-B50", "STEP"),
+    result("ODD9", "STL"),
+    result("BRK100", "DWG", dimension="2D", title="BRK100 Plan View"),
+    result("NOTHING", "STEP", title="A picture of everything"),
 ]
 
-# What products/<code> answers: a variant, filed by its base product's page.
 PRODUCTS = {
-    "LUS26": {
-        "code": "LUS26",
-        "name": "LUS26",
-        "baseProduct": "LUS_Hanger",
-        "url": "/facemounthangersssl_solidsawnlumberconnector/lus_hanger/p/lus#lus26",
-        "descriptionShorts": "LUS Galvanized Face-Mount Joist Hanger for 2x6",
+    "BRK100": {
+        "code": "BRK100",
+        "baseProduct": "BRK_Bracket",
+        "url": "/anglebrackets_brackets/brk_bracket/p/brk#brk100",
+        "descriptionShorts": "BRK Angle Bracket, 100 mm",
     },
-    "LUS28": {
-        "code": "LUS28",
-        "name": "LUS28",
-        "baseProduct": "LUS_Hanger",
-        "url": "/facemounthangersssl_solidsawnlumberconnector/lus_hanger/p/lus#lus28",
-        "descriptionShorts": "LUS Galvanized Face-Mount Joist Hanger for 2x8",
+    "BRK200": {
+        "code": "BRK200",
+        "baseProduct": "BRK_Bracket",
+        "url": "/anglebrackets_brackets/brk_bracket/p/brk#brk200",
+        "descriptionShorts": "BRK Angle Bracket, 200 mm",
     },
-    "SDWS22600DB": {
-        "code": "SDWS22600DB",
-        "name": "SDWS22600DB",
-        "baseProduct": "SDWS-DB_Screw",
-        "url": "/strongdrive_exteriorwoodscrews/sdws-db_screw/p/sdws#sdws22600db",
-        "descriptionShorts": "Strong-Drive SDWS TIMBER Screw - 0.220 in. x 6 in.",
-    },
-    "SSTB16-R50": {
-        "code": "SSTB16-R50",
-        "name": "SSTB16",
-        "baseProduct": "SSTB_Bolt",
-        "url": "/anchorbolts_concreteconnectorsandanchors/sstb_bolt/p/sstb#sstb16",
-        "descriptionShorts": "SSTB Anchor Bolt, box of 50",
+    "PIN12-B50": {
+        "code": "PIN12-B50",
+        "baseProduct": "PIN_Pin",
+        "url": "/pins_fasteners_elsewhere/pin_pin/p/pin",
+        "descriptionShorts": "PIN 12 mm, box of 50",
     },
 }
 
-# What the product search finds: base products, by their names.
+# What the product search finds: base products by their names.
 SEARCHABLE = [
-    {"code": "H25A_HTie", "name": "H2.5A", "url": "/hurricaneties_strapsandties/h25a_htie/p/h25a", "summary": "Tie"},
-    {"code": "HDU_Holdown", "name": "HDU", "url": "/sdsscrewholdowns_holdowns/hdu_holdown/p/hdu"},
-    {"code": "HDUE_Holdown", "name": "HDUE™", "url": "/sdsscrewholdowns_holdowns/hdue_holdown/p/hdue"},
+    {"code": "P25A_Plate", "name": "P2.5A", "url": "/plates_brackets/p25a_plate/p/p25a", "summary": "Plate"},
+    {"code": "HD_Holdown", "name": "HD", "url": "/holdowns_brackets/hd_holdown/p/hd"},
+    {"code": "HDE_Holdown", "name": "HDE™", "url": "/holdowns_brackets/hde_holdown/p/hde"},
 ]
 
 
 def category(id, name, *children):
-    return {
-        "id": id,
-        "name": name,
-        "url": "/sstpim/catalogs/x/Online/categories/" + id,
-        "subcategories": list(children),
-    }
+    return {"id": id, "name": name, "subcategories": list(children)}
 
 
 TREE = {
-    "id": "Online",
     "categories": [
         category(
-            "AllConnectors",
-            "Connectors",
-            category(
-                "WoodConnectors",
-                "Wood Construction Connectors",
-                category(
-                    "SolidSawn_WoodConnectors",
-                    "Solid Sawn Lumber Connectors",
-                    category(
-                        "FaceMountHangersSSL_SolidSawnLumberConnector", "Face-Mount Hangers for Solid Sawn Lumber"
-                    ),
-                    category("TopFlange_SolidSawn", "Top-Flange Hangers"),
-                ),
-                category(
-                    "Holdowns_HoldownsandTensionTies",
-                    "Holdowns",
-                    category("SDSScrewHoldowns_Holdowns", "SDS Screw Holdowns"),
-                ),
-                category("HurricaneTies_StrapsandTies", "Seismic & Hurricane Ties®"),
-            ),
-            category("ColdFormed", "Cold-Formed Steel Connectors"),
+            "Brackets",
+            "Brackets & Plates",
+            category("AngleBrackets_Brackets", "Angle Brackets"),
+            category("Holdowns_Brackets", "Holdowns"),
+            category("Plates_Brackets", "Plates®"),
+            category("Empty_Brackets", "Nothing Here"),
         ),
-        category(
-            "AllFasteners",
-            "Fasteners",
-            category("StrongDrive_ExteriorWoodScrews", "Strong-Drive Exterior Wood Screws"),
-        ),
-    ],
+        category("Fasteners", "Fasteners", category("Screws_Fasteners", "Screws")),
+    ]
 }
 
 
-class FakeOcc:
-    """strongtie.com's OCC API, as far as the plugin asks it."""
-
+class FakeSite:
     def __init__(self):
-        self.drawings = list(DRAWINGS)
+        self.results = list(RESULTS)
         self.requested = []
         self.user_agents = set()
-        # Files published elsewhere, by URL.
         self.files = {}
 
     @staticmethod
-    def answer(status, value):
+    def json(status, value):
         return pm.Response(status, {"Content-Type": "application/json"}, json.dumps(value).encode("utf-8"), "")
-
-    def search(self, query):
-        text, _, facets = query.partition(":relevance")
-        facets = facets.strip(":").split(":") if facets.strip(":") else []
-        pairs = list(zip(facets[0::2], facets[1::2]))
-        return [
-            d
-            for d in self.drawings
-            if text.casefold() in d["drawingName"].casefold() and all(d.get(f) == v for f, v in pairs)
-        ]
 
     def request(self, http, url, headers=None, data=None, method=None, timeout=60):
         self.requested.append(url)
         self.user_agents.add(http.user_agent)
+        if url in self.files:
+            return pm.Response(200, {}, self.files[url], url)
         parts = urllib.parse.urlsplit(url)
         params = dict(urllib.parse.parse_qsl(parts.query))
-        if url in self.files:
-            return pm.Response(200, {"Content-Type": "application/json"}, self.files[url], url)
         if url.startswith(FILES):
             return pm.Response(200, {}, b"ISO-10303-21; " + parts.path.encode(), url)
-        path = parts.path[len(urllib.parse.urlsplit(API).path) :]
-        if path == "/aggregatedSearch":
-            found = self.search(params["v"])
-            page = int(params.get("page", "0"))
-            pages = max(1, -(-len(found) // 10))
-            data = {
-                "results": found[page * 10 : page * 10 + 10],
-                "pagination": {"numberOfPages": pages, "currentPage": page},
-            }
-            return self.answer(200, {"brResults": {"drawing": {"searchPageData": data}}})
+        path = parts.path[len("/occ/v2/shop") :]
+        if path == "/cadSearch":
+            text, _, facets = params["q"].partition(":relevance")
+            pairs = list(zip(facets.strip(":").split(":")[0::2], facets.strip(":").split(":")[1::2]))
+            found = [
+                r
+                for r in self.results
+                if text.casefold() in r["title"].casefold() and all(r.get(f) == v for f, v in pairs)
+            ]
+            page = int(params["page"])
+            body = {"results": found[page * 10 : page * 10 + 10], "pagination": {"pages": max(1, -(-len(found) // 10))}}
+            return self.json(200, {"data": body})
         if path == "/products/search":
             text = params["query"].partition(":")[0].casefold()
-            found = [p for p in SEARCHABLE if p["name"].casefold().rstrip("™") in text or text in p["name"].casefold()]
-            return self.answer(200, {"products": found, "pagination": {"totalResults": len(found)}})
+            found = [p for p in SEARCHABLE if p["name"].casefold().rstrip("™") in text]
+            return self.json(200, {"products": found})
         if path.startswith("/products/"):
             code = urllib.parse.unquote(path[len("/products/") :])
             if code in PRODUCTS:
-                return self.answer(200, PRODUCTS[code])
-            return self.answer(
-                400,
-                {"errors": [{"type": "UnknownIdentifierError", "message": "Product with code '%s' not found!" % code}]},
-            )
-        if path == "/catalogs/sstb2bProductCatalog/Online":
-            return self.answer(200, TREE)
-        return self.answer(404, {"errors": [{"type": "UnknownResourceError"}]})
+                return self.json(200, PRODUCTS[code])
+            return self.json(400, {"errors": [{"type": "UnknownIdentifierError"}]})
+        if path == "/catalogs/makerCatalog/Online":
+            return self.json(200, TREE)
+        return self.json(404, {"errors": [{"type": "UnknownResourceError"}]})
 
 
 @pytest.fixture
 def site(monkeypatch, tmp_path):
-    fake = FakeOcc()
-    monkeypatch.setenv("PARTCAD_STRONGTIE-US_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setenv("PARTCAD_SAP-COMMERCE_CACHE", str(tmp_path / "cache-unconfigured"))
+    fake = FakeSite()
+    for name in ("MAKER", "SAP-COMMERCE", "PLAIN"):
+        monkeypatch.setenv("PARTCAD_%s_CACHE" % name, str(tmp_path / name.lower()))
     monkeypatch.setattr(pm.Http, "request", lambda http, url, **kwargs: fake.request(http, url, **kwargs))
     return fake
 
 
 @pytest.fixture
 def sap():
-    """The script's functions, without calling any API."""
     return runpy.run_path(str(SCRIPT), run_name="sap_commerce")
 
 
-# What //pub/svc/commerce/simpson-strong-tie's 'strongtie_us' gives this
-# package's 'sap_commerce', which declares the rest.
-STRONGTIE = {
-    "api": API,
-    "name": "strongtie-us",
-    "title": "Simpson Strong-Tie",
-    "storefront": "https://www.strongtie.com",
-    "vendor": "simpson-strong-tie",
-    "packPattern": r"-R(\d+)E?$",
-    "countries": "US",
-    "suppliers": "//pub/svc/commerce/homedepot:homedepot //pub/svc/commerce/lowes:lowes",
-    "catalog": "sstb2bProductCatalog/Online",
-    "index": "catalogs/strongtie-us.json",
-    "modelSearch": "{api}/aggregatedSearch",
-    "modelQuery": "v:{query} format:json page:{page} tab:drawing type:drawing",
-    "modelPageSize": 10,
-    "modelResults": "brResults.drawing.searchPageData.results",
-    "modelPages": "brResults.drawing.searchPageData.pagination.numberOfPages",
-    "modelName": "drawingName",
-    "modelCode": r"^(.+?) Multi View \(3d\)$",
-    "modelUrl": "url",
-    "modelFormat": "fileType",
-    "modelFormats": "ifc:IFC stl:STL",
-    "modelFilter": "drawingDimension:3D",
-    "modelScale": "stl:25.4",
-}
-
-
 @pytest.fixture
-def parameters(sap):
-    """What 'strongtie_us' gives, with the defaults this package declares."""
+def parameters():
+    """The enrich's parameters, with the defaults partcad.yaml declares."""
     import yaml
 
     config = yaml.safe_load((PACKAGE / "partcad.yaml").read_text(encoding="utf-8"))
     declared = config["repositories"]["sap_commerce"]["parameters"]
     values = {name: d.get("default") for name, d in declared.items()}
-    values.update(STRONGTIE)
+    values.update(OCC)
     return values
 
 
 @pytest.fixture
-def package(tmp_path, site, sap, parameters):
-    """A copy of the plugin in a package of its own, with an index built from the fake site."""
-    folder = tmp_path / "package"
-    folder.mkdir()
-    shutil.copy(SCRIPT, folder / "sap_commerce.py")
-    catalogue = sap["Catalogue"]({}, sap["Settings"](parameters), index_dir=str(folder))
-    index = catalogue.build_index(log=lambda line: None)
-    (folder / "catalogs").mkdir()
-    (folder / parameters["index"]).write_text(json.dumps(index), encoding="utf-8")
+def index(site, sap, parameters):
+    """The site's tree, as 'python3 sap_commerce.py index' builds it, published at its URL."""
+    built = sap["Catalogue"]({}, sap["Settings"](parameters)).build_index(log=lambda line: None)
+    site.files[INDEX_URL] = json.dumps(built).encode("utf-8")
     site.requested.clear()
-    return folder
+    return built
 
 
-def run(script, api, request=None):
-    request = dict(request or {}, api=api)
-    request.setdefault("userInfo", {"country": "US"})
-    return runpy.run_path(str(script), init_globals={"request": request}, run_name=api)
-
-
-def asker(script, parameters, country="US"):
+def asker(parameters, country="US", script=SCRIPT):
     def ask(key, subfolder="", **more):
         query = pm.query_of(key)
         query["subfolder"] = subfolder
-        scoped = "%s/%s" % (subfolder, key) if subfolder else key
         request = {
-            "key": scoped,
+            "key": "%s/%s" % (subfolder, key) if subfolder else key,
             "query": query,
             "parameters": dict(parameters, **more),
             "userInfo": {"country": country},
+            "api": "get",
         }
-        return run(script, "get", request)["output"]["result"]
+        return runpy.run_path(str(script), init_globals={"request": request}, run_name="get")["output"]["result"]
 
     return ask
 
 
 @pytest.fixture
-def ask(package, parameters):
-    return asker(package / "sap_commerce.py", parameters)
+def ask(index, parameters):
+    return asker(parameters)
 
 
-# --- the declaration --------------------------------------------------------
+ANGLES = "brackets-plates/angle-brackets"
 
 
-def test_the_enrich_gives_the_site_and_the_base_its_defaults(parameters):
-    assert parameters["api"] == API
-    assert parameters["index"] == "catalogs/strongtie-us.json"
-    assert parameters["countries"] == "US"
-    assert parameters["modelCode"] == r"^(.+?) Multi View \(3d\)$"
-    assert parameters["packPattern"] == r"-R(\d+)E?$"
-    # From the base's declaration, which the enrich does not set.
-    assert parameters["source"] == "auto" and parameters["formats"] == ""
+# --- the declaration ------------------------------------------------------------------
 
 
 def test_every_parameter_is_declared_and_described(sap):
     import yaml
 
     config = yaml.safe_load((PACKAGE / "partcad.yaml").read_text(encoding="utf-8"))
+    # The plugin, with no site, and nothing of any site's.
+    assert list(config["repositories"]) == ["sap_commerce"]
+    assert list(config["dependencies"]) == ["pub"]
     declared = config["repositories"]["sap_commerce"]["parameters"]
     assert set(declared) == set(sap["PARAMETERS"]) | {"formats", "source"}
-    assert set(STRONGTIE) <= set(declared)
     for name, text in sap["PARAMETERS"].items():
         assert declared[name]["desc"] == text, name
+    assert set(OCC) <= set(declared)
 
 
-def test_the_plugin_as_declared_serves_no_site(site, tmp_path):
-    ask = asker(SCRIPT, {}, country="US")
+def test_the_package_keeps_no_catalogue():
+    assert not (PACKAGE / "catalogs").exists()
+
+
+def test_the_plugin_as_declared_serves_no_site(site):
+    ask = asker({})
     meta = ask("meta")
-    assert meta["objectKinds"] == []
-    assert "enrich" in meta["desc"] and "'api', 'modelSearch'" in meta["desc"]
-    assert ask("deps") == [] and ask("objects/part") == {} and ask("search/part?q=LUS") == {}
-    assert ask("objects/part/LUS26") is None
+    assert meta["objectKinds"] == [] and "'api', 'modelSearch'" in meta["desc"]
+    assert ask("deps") == [] and ask("objects/part") == {} and ask("search/part?q=BRK") == {}
+    assert ask("objects/part/BRK100") is None
     assert "enriched" in pm.refusal()["message"]
     assert site.requested == []
 
@@ -340,289 +268,241 @@ def test_the_plugin_as_declared_serves_no_site(site, tmp_path):
         ({"modelCode": "no group"}, "its group 'code', or its first"),
         ({"modelCode": "(unclosed"}, "not a regular expression"),
         ({"modelFormats": "dwg:DWG"}, "not a format PartCAD reads"),
-        ({"modelFilter": "drawingDimension"}, "'name:value' pairs"),
+        ({"modelFilter": "dimension"}, "'name:value' pairs"),
         ({"modelScale": "stl:inch"}, "not a number"),
         ({"modelQuery": "format:json"}, "asks the model search for {query}"),
+        ({"modelSyntax": "graphql"}, "'occ' or 'plain'"),
         ({"catalog": "only"}, "'<catalog>/<version>'"),
         ({"name": "Not A Name"}, "letters, digits and dashes"),
         ({"index": "../elsewhere.json"}, "a file in this package or an https URL"),
     ],
 )
-def test_a_parameter_that_cannot_be_what_it_says(package, parameters, wrong, said):
-    ask = asker(package / "sap_commerce.py", dict(parameters, **wrong))
-    assert ask("objects/part/LUS26") is None
+def test_a_parameter_that_cannot_be_what_it_says(index, parameters, wrong, said):
+    assert asker(dict(parameters, **wrong))("objects/part/BRK100") is None
     assert said in pm.refusal()["message"]
 
 
-# --- whom it is for ----------------------------------------------------------
+# --- whom it is for -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("country", ["LV", "GB", "CA", ""])
-def test_anybody_outside_its_countries_is_served_nothing_and_told_why(package, parameters, site, country):
-    ask = asker(package / "sap_commerce.py", parameters, country=country)
+@pytest.mark.parametrize("country", ["DE", "GB", ""])
+def test_anybody_outside_its_countries_is_served_nothing_and_told_why(index, parameters, site, country):
+    ask = asker(parameters, country=country)
     meta = ask("meta")
-    assert meta["objectKinds"] == []
-    assert "Simpson Strong-Tie's catalogue is for users in US" in meta["desc"]
+    assert meta["objectKinds"] == [] and "Maker's catalogue is for users in CA, US" in meta["desc"]
     assert ("'%s'" % country if country else "set 'country'") in meta["desc"]
-    assert ask("deps") == [] and ask("objects/part", "connectors") == {} and ask("search/part?q=LUS") == {}
-    assert ask("objects/part/LUS26") is None
+    assert ask("deps") == [] and ask("objects/part/BRK100") is None
     assert site.requested == []
 
 
-def test_a_catalogue_for_everybody(package, parameters):
-    ask = asker(package / "sap_commerce.py", dict(parameters, countries=""), country="JP")
-    assert ask("deps") == ["connectors", "fasteners", "other"]
+def test_a_catalogue_for_everybody(index, parameters):
+    assert asker(dict(parameters, countries=""), country="JP")("deps") == ["brackets-plates", "other"]
 
 
-# --- the index -----------------------------------------------------------------
+# --- building the tree --------------------------------------------------------------------
 
 
-def test_the_index_is_the_tree_s_categories_that_have_parts(package):
-    index = json.loads((package / "catalogs" / "strongtie-us.json").read_text(encoding="utf-8"))
+def test_the_tree_holds_the_categories_that_have_parts(index):
     packages = index["packages"]
-    assert packages[""]["children"] == ["connectors", "fasteners", "other"]
-    assert packages["connectors"]["children"] == ["wood-construction-connectors"]
-    wood = "connectors/wood-construction-connectors"
-    assert packages[wood]["children"] == ["solid-sawn-lumber-connectors", "holdowns", "seismic-hurricane-ties"]
-    # Categories with no products with 3D models are left out: Top-Flange
-    # Hangers, Cold-Formed Steel Connectors.
-    assert packages[wood + "/solid-sawn-lumber-connectors"]["children"] == ["face-mount-hangers-for-solid-sawn-lumber"]
-    assert "connectors/cold-formed-steel-connectors" not in packages
+    assert packages[""]["children"] == ["brackets-plates", "other"]
+    assert packages["brackets-plates"]["children"] == ["angle-brackets", "holdowns", "plates"]
+    assert "brackets-plates/nothing-here" not in packages and "fasteners" not in packages
 
 
-def test_each_product_is_in_one_category_the_one_the_site_files_it_under(package):
-    index = json.loads((package / "catalogs" / "strongtie-us.json").read_text(encoding="utf-8"))
+def test_each_product_is_in_the_one_category_the_site_files_it_under(index):
     where = {code: path for path, entry in index["packages"].items() for code in entry["parts"]}
-    hangers = (
-        "connectors/wood-construction-connectors/solid-sawn-lumber-connectors/face-mount-hangers-for-solid-sawn-lumber"
-    )
     assert where == {
-        "LUS26": hangers,
-        "LUS28": hangers,
+        "BRK100": ANGLES,
+        "BRK200": ANGLES,
         # Found by the product search: the product named so...
-        "H2.5A": "connectors/wood-construction-connectors/seismic-hurricane-ties",
-        # ...and the product whose name begins the code - HDU, not HDUE.
-        "HDU2-SDS2.5": "connectors/wood-construction-connectors/holdowns/sds-screw-holdowns",
-        "HDU4-SDS2.5": "connectors/wood-construction-connectors/holdowns/sds-screw-holdowns",
-        "SDWS22600DB": "fasteners/strong-drive-exterior-wood-screws",
-        # In a category the tree does not have, or in none at all.
-        "SSTB16-R50": "other",
-        "ZZTOP9": "other",
+        "P2.5A": "brackets-plates/plates",
+        # ...and the product whose name begins the code - HD, not HDE.
+        "HD2-S1.5": "brackets-plates/holdowns",
+        "HD4-S1.5": "brackets-plates/holdowns",
+        # Filed under a category the tree does not have, or under none.
+        "PIN12-B50": "other",
+        "ODD9": "other",
     }
-    listed = [code for entry in index["packages"].values() for code in entry["parts"]]
-    assert sorted(listed) == sorted(where) == sorted(index["parts"])
-    assert index["parts"]["HDU2-SDS2.5"]["product"] == "HDU_Holdown"
-    assert index["products"]["LUS_Hanger"]["url"].startswith("/facemounthangersssl_solidsawnlumberconnector/")
+    assert sorted(where) == sorted(index["parts"])
+    assert index["parts"]["BRK100"]["files"] == ["BRK100.step", "BRK100.stl"]
+    assert index["parts"]["BRK100"]["title"] == "BRK Angle Bracket, 100 mm"
+    assert index["products"]["BRK_Bracket"]["url"] == "/anglebrackets_brackets/brk_bracket/p/brk"
 
 
-def test_the_index_has_each_code_s_files_best_first_and_what_it_is_called(package):
-    index = json.loads((package / "catalogs" / "strongtie-us.json").read_text(encoding="utf-8"))
-    lus = index["parts"]["LUS26"]
-    assert lus["files"] == ["C_LUS26_3D_CAD_MULT_Prod.ifc", "C_LUS26_3D_CAD_MULT_Prod.stl"]
-    assert lus["title"] == "LUS Galvanized Face-Mount Joist Hanger for 2x6"
-    assert index["parts"]["H2.5A"]["title"] == "Tie"
-    assert "title" not in index["parts"]["ZZTOP9"]
-    assert index["format"] == 1 and index["api"] == API
-
-
-# --- what PartCAD is answered ------------------------------------------------------
+# --- what PartCAD is answered ----------------------------------------------------------------
 
 
 def test_meta_and_deps(ask):
     meta = ask("meta")
-    assert meta["searchScope"] == "tree" and meta["objectKinds"] == ["part"]
-    assert meta["suppliers"] == {"//pub/svc/commerce/homedepot:homedepot": {}, "//pub/svc/commerce/lowes:lowes": {}}
-    assert "Categories: connectors, fasteners, other." in meta["desc"]
-    assert meta["url"] == "https://www.strongtie.com"
-    holdowns = ask("meta", "connectors/wood-construction-connectors/holdowns")
-    assert holdowns["desc"] == "Simpson Strong-Tie's 'Holdowns': 0 products with 3D models, in 1 categories below."
-    assert holdowns["url"] == "https://www.strongtie.com/holdowns_holdownsandtensionties/category"
-    assert ask("deps", "connectors/wood-construction-connectors/holdowns") == ["sds-screw-holdowns"]
+    assert meta["searchScope"] == "tree" and meta["suppliers"] == {"//pub/svc/commerce/store:store": {}}
+    assert "Categories: brackets-plates, other." in meta["desc"]
+    assert ask("meta", ANGLES)["url"] == "https://www.example.com/anglebrackets_brackets/category"
+    assert ask("deps", "brackets-plates") == ["angle-brackets", "holdowns", "plates"]
+    assert ask("deps", "brackets-plates/none") is None
 
 
-def test_no_such_category(ask):
-    assert ask("deps", "connectors/nothing") is None
-    assert "no category 'connectors/nothing'" in pm.refusal()["message"]
-
-
-def test_a_category_lists_its_parts_and_asks_nothing(ask, site):
-    hangers = (
-        "connectors/wood-construction-connectors/solid-sawn-lumber-connectors/face-mount-hangers-for-solid-sawn-lumber"
-    )
-    parts = ask("objects/part", hangers)
-    assert list(parts) == ["LUS26", "LUS28"]
-    lus = parts["LUS26"]
-    assert lus["type"] == "ifc" and lus["vendor"] == "simpson-strong-tie" and lus["sku"] == "LUS26"
-    assert lus["desc"] == (
-        "Simpson Strong-Tie LUS26 - LUS Galvanized Face-Mount Joist Hanger for 2x6: "
-        "its 3D model, C_LUS26_3D_CAD_MULT_Prod.ifc."
-    )
-    # The product's page, for every size of it.
-    assert lus["url"] == "https://www.strongtie.com/facemounthangersssl_solidsawnlumberconnector/lus_hanger/p/lus"
-    assert parts["LUS28"]["url"] == lus["url"]
+def test_a_category_lists_its_parts_and_asks_the_site_nothing(ask, site):
+    parts = ask("objects/part", ANGLES)
+    assert list(parts) == ["BRK100", "BRK200"]
+    brk = parts["BRK100"]
+    assert brk["type"] == "step" and brk["vendor"] == "maker" and brk["sku"] == "BRK100"
+    assert brk["desc"] == "Maker BRK100 - BRK Angle Bracket, 100 mm: its 3D model, BRK100.step."
+    assert brk["url"] == "https://www.example.com/anglebrackets_brackets/brk_bracket/p/brk"
+    other = ask("objects/part", "other")
+    assert other["PIN12-B50"]["count_per_sku"] == 50
+    assert other["ODD9"]["type"] == "stl" and other["ODD9"]["scale"] == 25.4
     assert ask("objects/part") == {}
-    assert site.requested == []
-
-
-def test_a_box_and_an_stl_file_in_inches(ask):
-    assert ask("objects/part", "other")["SSTB16-R50"]["count_per_sku"] == 50
-    zz = ask("objects/part", "other")["ZZTOP9"]
-    assert zz["type"] == "stl" and zz["scale"] == 25.4
-    assert zz["desc"].endswith("C_ZZTOP9_3D_CAD_MULT_Prod.stl, drawn at 25.4 times its numbers.")
-    assert "scale" not in ask("objects/part", "fasteners/strong-drive-exterior-wood-screws")["SDWS22600DB"]
+    # The tree, once, and nothing else.
+    assert site.requested == [INDEX_URL]
 
 
 def test_listing_in_the_formats_the_user_prefers(ask):
-    hangers = (
-        "connectors/wood-construction-connectors/solid-sawn-lumber-connectors/face-mount-hangers-for-solid-sawn-lumber"
-    )
-    parts = ask("objects/part", hangers, formats="stl")
-    # LUS28 has no STL file, and meshes only were asked for.
-    assert list(parts) == ["LUS26"] and parts["LUS26"]["type"] == "stl"
+    assert list(ask("objects/part", ANGLES, formats="stl")) == ["BRK100"]
 
 
-def test_search_is_answered_from_the_index(ask, site):
-    assert list(ask("search/part?q=lus26")) == ["LUS26"]
-    assert list(ask("search/part?q=HDU")) == ["HDU2-SDS2.5", "HDU4-SDS2.5"]
-    # By what a product is called, too.
-    assert list(ask("search/part?q=joist hanger 2x8")) == ["LUS28"]
-    assert list(ask("search/part?q=LUS&limit=1")) == ["LUS26"]
-    # Within the category it is asked in.
-    assert list(ask("search/part?q=S", "fasteners")) == ["SDWS22600DB"]
-    assert site.requested == []
+def test_search_is_answered_from_the_tree(ask, site):
+    assert list(ask("search/part?q=brk1")) == ["BRK100"]
+    assert list(ask("search/part?q=HD")) == ["HD2-S1.5", "HD4-S1.5"]
+    assert list(ask("search/part?q=angle bracket 200")) == ["BRK200"]
+    assert list(ask("search/part?q=P", "brackets-plates/plates")) == ["P2.5A"]
+    assert site.requested == [INDEX_URL]
 
 
 def test_naming_a_product_asks_the_site_for_its_files(ask, site):
-    lus = ask("objects/part/LUS26")
-    assert lus["type"] == "ifc" and lus["sku"] == "LUS26"
-    assert lus["desc"].startswith("Simpson Strong-Tie LUS26 - LUS Galvanized Face-Mount Joist Hanger for 2x6:")
-    assert [urllib.parse.urlsplit(url).path for url in site.requested] == ["/occ/v2/sstpim/aggregatedSearch"]
-    assert ask("objects/part/LUS26;format=stl")["scale"] == 25.4
-    assert ask("objects/part/lus26")["sku"] == "LUS26"
-
-
-def test_naming_a_product_the_index_does_not_have(ask, site):
-    site.drawings.append(drawing("SDWS22800DB", "IFC"))
-    PRODUCTS["SDWS22800DB"] = dict(PRODUCTS["SDWS22600DB"], code="SDWS22800DB", descriptionShorts="8 in.")
-    try:
-        screw = ask("objects/part/SDWS22800DB")
-    finally:
-        del PRODUCTS["SDWS22800DB"]
-    assert screw["desc"].startswith("Simpson Strong-Tie SDWS22800DB - 8 in.:")
-
-
-def test_no_such_product(ask):
+    brk = ask("objects/part/BRK100")
+    assert brk["type"] == "step" and brk["desc"].startswith("Maker BRK100 - BRK Angle Bracket, 100 mm:")
+    assert [urllib.parse.urlsplit(u).path for u in site.requested if u != INDEX_URL] == ["/occ/v2/shop/cadSearch"]
+    assert ask("objects/part/BRK100;format=stl")["scale"] == 25.4
+    assert ask("objects/part/brk100")["sku"] == "BRK100"
     assert ask("objects/part/NOSUCH") is None
-    assert "has no 3D model of 'NOSUCH'" in pm.refusal()["message"]
+    assert "Maker has no 3D model of 'NOSUCH'" in pm.refusal()["message"]
 
 
 def test_a_part_s_file(ask):
-    lus = ask("objects/part/LUS26")
-    content = base64.b64decode(ask("files/" + lus["path"]))
-    assert content.startswith(b"ISO-10303-21;") and b"C_LUS26_3D_CAD_MULT_Prod.ifc" in content
+    brk = ask("objects/part/BRK100")
+    content = base64.b64decode(ask("files/" + brk["path"]))
+    assert content.startswith(b"ISO-10303-21;") and content.endswith(b"/BRK100.step")
 
 
 def test_the_plugin_says_who_it_is(ask, site):
-    ask("objects/part/LUS26")
+    ask("objects/part/BRK100")
     assert site.user_agents == {
-        "Mozilla/5.0 (compatible; PartCAD-strongtie-us/1; +https://github.com/partcad/svc-commerce-sap)"
+        "Mozilla/5.0 (compatible; PartCAD-maker/1; +https://github.com/partcad/svc-commerce-sap)"
     }
 
 
-def test_without_an_index_the_catalogue_is_flat(package, parameters, site):
-    os.remove(package / "catalogs" / "strongtie-us.json")
-    ask = asker(package / "sap_commerce.py", parameters)
+# --- where the tree is ------------------------------------------------------------------
+
+
+def test_without_a_tree_the_catalogue_is_flat(index, parameters, site, capsys):
+    del site.files[INDEX_URL]
+    ask = asker(parameters)
     assert ask("deps") == [] and ask("objects/part") == {}
-    assert ask("objects/part/LUS26")["sku"] == "LUS26"
-    # A search asks the site's model search.
-    assert list(ask("search/part?q=LUS2")) == [
-        "LUS26;file=C_LUS26_3D_CAD_MULT_Prod.ifc",
-        "LUS28;file=C_LUS28_3D_CAD_MULT_Prod.ifc",
-    ]
+    assert "there is no index %s" % INDEX_URL in capsys.readouterr().err
+    assert ask("objects/part/BRK100")["sku"] == "BRK100"
+    assert list(ask("search/part?q=BRK")) == ["BRK100;file=BRK100.step", "BRK200;file=BRK200.step"]
 
 
-def test_an_index_of_another_format(package, parameters):
-    (package / "catalogs" / "strongtie-us.json").write_text(json.dumps({"format": 99}), encoding="utf-8")
-    ask = asker(package / "sap_commerce.py", parameters)
-    assert ask("deps") is None
-    assert "build it again" in pm.refusal()["message"]
+def test_a_tree_of_another_format(index, parameters, site):
+    site.files[INDEX_URL] = json.dumps({"format": 99}).encode("utf-8")
+    assert asker(parameters)("deps") is None
+    assert "not an index of format 1" in pm.refusal()["message"]
 
 
-def test_an_index_another_package_publishes_at_a_url(package, parameters, site):
-    """An enrich in another package cannot hand this one a file: it names its index by URL."""
-    url = "https://raw.githubusercontent.com/example/catalogue/main/catalogs/index.json"
-    index = (package / "catalogs" / "strongtie-us.json").read_bytes()
-    os.remove(package / "catalogs" / "strongtie-us.json")
-    site.files[url] = index
-    ask = asker(package / "sap_commerce.py", dict(parameters, index=url))
-    assert ask("deps") == ["connectors", "fasteners", "other"]
-    assert list(ask("objects/part", "fasteners/strong-drive-exterior-wood-screws")) == ["SDWS22600DB"]
-    # Fetched once, and kept for a day.
-    assert site.requested.count(url) == 1
+def test_a_tree_kept_beside_the_plugin(index, parameters, site, tmp_path):
+    folder = tmp_path / "package"
+    (folder / "catalogs").mkdir(parents=True)
+    (folder / "sap_commerce.py").write_bytes(SCRIPT.read_bytes())
+    (folder / "catalogs" / "maker.json").write_text(json.dumps(index), encoding="utf-8")
+    del site.files[INDEX_URL]
+    ask = asker(dict(parameters, index="catalogs/maker.json"), script=folder / "sap_commerce.py")
+    assert ask("deps") == ["brackets-plates", "other"]
+    assert site.requested == []
 
 
-def test_an_index_url_that_is_not_there(package, parameters, site, capsys):
-    url = "https://raw.githubusercontent.com/example/catalogue/main/catalogs/none.json"
-    ask = asker(package / "sap_commerce.py", dict(parameters, index=url))
-    assert ask("deps") == [] and ask("objects/part") == {}
-    assert "there is no index %s" % url in capsys.readouterr().err
+# --- a site whose search answers products, each listing its files -----------------------------
+
+PLAIN = {
+    "api": "https://www.example.org/occ/v2/global",
+    "name": "plain",
+    "title": "Plainco",
+    "storefront": "https://www.example.org/en",
+    "vendor": "plainco",
+    "index": "https://raw.githubusercontent.com/example/plainco/main/catalogs/index.json",
+    "modelSearch": "https://www.example.org/api/search",
+    "modelSyntax": "plain",
+    "modelFirstPage": 1,
+    "modelQuery": "query:{query} page:{page} filter:Type:Download",
+    "modelPageSize": 24,
+    "modelResults": "hits",
+    "modelPages": "paging.pageCount",
+    "modelName": "values.Name",
+    "modelCode": "^(?P<code>[^ |]+) [|] (?P<sku>[0-9]+)$",
+    "modelFiles": "values.Files",
+    "modelUrl": "Url",
+    "modelFormat": "Format",
+    "modelFormats": "step:STEP iges:IGS",
+}
+PLAIN_INDEX = {
+    "format": 1,
+    "api": PLAIN["api"],
+    "built": "2026-12-16",
+    "packages": {
+        "": {"children": ["sensors"], "parts": []},
+        "sensors": {"name": "Sensors", "id": "g1", "url": "/catalog/sensors/c/g1", "children": [], "parts": ["S-100"]},
+    },
+    "parts": {"S-100": {"sku": "1000100", "page": "/p/p100"}},
+    "products": {},
+}
 
 
-def test_caps_and_the_command_line(sap, tmp_path, capsys):
-    assert run(SCRIPT, "caps")["output"] == {}
+@pytest.fixture
+def plain(site, monkeypatch):
+    site.files[PLAIN["index"]] = json.dumps(PLAIN_INDEX).encode("utf-8")
+    record = {
+        "values": {
+            "Name": "S-100 | 1000100",
+            "Files": json.dumps(
+                [
+                    {"Url": "/media/cad/S%23100/S%23100.STEP", "Format": "STEP"},
+                    {"Url": "/media/cad/S%23100/S%23100.IGS", "Format": "IGS"},
+                    {"Url": "/media/cad/S%23100/S%23100.PDF", "Format": "PDF"},
+                ]
+            ),
+        }
+    }
+    real = site.request
+
+    def request(http, url, **kwargs):
+        if url.startswith(PLAIN["modelSearch"]):
+            site.requested.append(url)
+            params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            assert params["page"] == ["1"] and params["filter"] == ["Type:Download"]
+            hits = [record] if params["query"][0] in record["values"]["Name"] else []
+            return FakeSite.json(200, {"hits": hits, "paging": {"pageCount": 1}})
+        if url.startswith("https://www.example.org/media/"):
+            site.requested.append(url)
+            return pm.Response(200, {}, b"ISO-10303-21; " + urllib.parse.urlsplit(url).path.encode(), url)
+        return real(http, url, **kwargs)
+
+    monkeypatch.setattr(pm.Http, "request", lambda http, url, **kwargs: request(http, url, **kwargs))
+    return asker(PLAIN, country="JP")
+
+
+def test_a_product_per_result_listing_its_files(plain, site):
+    sensor = plain("objects/part", "sensors")["S-100"]
+    # Ordered by what the result's name says, at the page the tree says.
+    assert sensor["type"] == "step" and sensor["sku"] == "1000100"
+    assert sensor["url"] == "https://www.example.org/en/p/p100"
+    # The tree names no files: the best of the format, which naming it finds.
+    content = base64.b64decode(plain("files/" + sensor["path"]))
+    assert content.endswith(b"/media/cad/S%23100/S%23100.STEP")
+    named = plain("objects/part/S-100;format=iges")
+    assert named["type"] == "iges" and named["path"].endswith("/S_100.IGS")
+
+
+def test_caps_and_the_command_line(sap, capsys):
+    request = {"api": "caps"}
+    assert runpy.run_path(str(SCRIPT), init_globals={"request": request}, run_name="caps")["output"] == {}
     assert sap["main"](["sap_commerce.py"]) == 2
-    assert "index <partcad.yaml> <repository>" in capsys.readouterr().err
-
-
-# --- the index that is kept in the package -------------------------------------------
-
-
-@pytest.mark.parametrize("name", sorted(p.name for p in (PACKAGE / "catalogs").glob("*.json")))
-def test_the_indexes_kept_in_the_package_are_whole(name):
-    index = json.loads((PACKAGE / "catalogs" / name).read_text(encoding="utf-8"))
-    assert index["format"] == 1 and index["api"].startswith("https://")
-    packages, parts = index["packages"], index["parts"]
-    listed = [code for entry in packages.values() for code in entry["parts"]]
-    # Each product once.
-    assert len(listed) == len(set(listed)) == len(parts)
-    assert set(listed) == set(parts)
-    for path, entry in packages.items():
-        for child in entry["children"]:
-            assert (path + "/" + child if path else child) in packages
-        assert entry["parts"] or entry["children"], path
-
-
-def test_the_catalogs_are_the_ones_declared():
-    import yaml
-
-    config = yaml.safe_load((PACKAGE / "partcad.yaml").read_text(encoding="utf-8"))
-    indexes = {r["with"]["index"] for r in config["repositories"].values() if "index" in (r.get("with") or {})}
-    assert indexes <= {"catalogs/" + p.name for p in (PACKAGE / "catalogs").glob("*.json")}
-    assert STRONGTIE["index"] == "catalogs/strongtie-us.json"
-
-
-# --- strongtie.com itself ------------------------------------------------------------
-
-live = pytest.mark.skipif(not os.environ.get("STRONGTIE_LIVE"), reason="asks strongtie.com: set STRONGTIE_LIVE=1")
-
-
-@live
-def test_live_a_product_of_the_index_and_its_ifc_model(monkeypatch, tmp_path, parameters):
-    monkeypatch.setenv("PARTCAD_STRONGTIE-US_CACHE", str(tmp_path / "cache"))
-    ask = asker(SCRIPT, parameters)
-    lus = ask("objects/part/LUS26")
-    assert lus is not None, pm.refusal()
-    assert lus["type"] == "ifc" and lus["sku"] == "LUS26"
-    content = base64.b64decode(ask("files/" + lus["path"]))
-    assert content.startswith(b"ISO-10303-21;") and b"LUS26" in content
-    # Every category of the index is still one of strongtie.com's.
-    catalogue = runpy.run_path(str(SCRIPT), run_name="sap_commerce")
-    settings = catalogue["Settings"](parameters)
-    ids, stack = set(), catalogue["Catalogue"]({}, settings).tree()
-    while stack:
-        node = stack.pop()
-        ids.add(node["id"])
-        stack.extend(node["children"])
-    index = json.loads((PACKAGE / "catalogs" / "strongtie-us.json").read_text(encoding="utf-8"))
-    kept = {entry["id"] for entry in index["packages"].values() if "id" in entry}
-    assert kept <= ids, sorted(kept - ids)
+    assert "index <partcad.yaml> <repository> [<file>]" in capsys.readouterr().err

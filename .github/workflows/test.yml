@@ -5,10 +5,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Once a week against strongtie.com itself: it is somebody else's website,
-  # and the day it changes shape is the day to know.
-  schedule:
-    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -18,9 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # PartCAD's 'plugin_models', which the plugin imports wherever PartCAD
-      # runs it: from PartCAD's 'devel', since the first release that reads
-      # IFC files is 0.10.97.
+      # PartCAD's 'plugin_models', which the plugin imports wherever PartCAD runs it.
       - uses: actions/checkout@v4
         with:
           repository: partcad/partcad
@@ -35,5 +29,4 @@ jobs:
       - name: pytest
         env:
           PARTCAD_WRAPPERS: ${{ github.workspace }}/partcad/src/partcad/wrappers
-          STRONGTIE_LIVE: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: python -m pytest tests -p no:cacheprovider

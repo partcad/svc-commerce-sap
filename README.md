@@ -57,7 +57,7 @@ name - so a list is separated by blanks and a pair by a colon.
 | `countries` | the users' countries it is for; empty for everybody | `US` | |
 | `suppliers` | the providers its products are quoted at | Home Depot's and Lowe's | |
 | `catalog` | the OCC catalog the tree is read from | `sstb2bProductCatalog/Online` | |
-| `index` | the file here, or the URL elsewhere, that keeps the tree | `catalogs/strongtie-us.json` | `https://raw.githubusercontent.com/partcad/svc-commerce-sick/main/catalogs/sick.json` |
+| `index` | the URL the catalogue's package publishes its tree at | `.../svc-commerce-simpson-strong-tie/main/catalogs/us.json` | `.../svc-commerce-sick/main/catalogs/sick.json` |
 | `modelSearch`, `modelQuery` | the site's search of its 3D models, and what it is asked (`name:value`, with `{query}` and `{page}`) | `{api}/aggregatedSearch`, `v:{query} format:json page:{page} ...` | `https://www.sick.com/api/fact-finder/search/enUS-sick`, `query:{query} page:{page} filter:DefType:Download ...` |
 | `modelSyntax`, `modelFirstPage` | how the search is asked - OCC's `<text>:relevance:<facet>:<value>`, or the text - and its first page's number | `occ`, `0` | `plain`, `1` |
 | `modelResults`, `modelPages`, `modelPageSize` | where its answer's results and page count are | `brResults.drawing.searchPageData.results`, ... | `hits`, `paging.pageCount`, `24` |
@@ -84,30 +84,29 @@ neither does a search, which is answered from the file. Without an index a
 catalogue is flat: it lists nothing, and names and finds any code the model
 search knows.
 
-An enrich's plugin runs in the package that declares the plugin - this one -
-and a file in the package that enriches it is not there to read. So a
-catalogue's index is either a file here, in `catalogs/` (Simpson Strong-Tie's
-American range), or published by the catalogue's own package and named by its
-URL (SICK's, the raw file of `catalogs/sick.json` in its repository), which is
-fetched and kept for a day.
+**This package holds nothing of any manufacturer.** The tree is kept in the
+package of the catalogue. An enrich's plugin runs in the package that declares
+the plugin - this one - where a file of the package that enriches it is not
+there to read, so that package names its tree by the URL it is published at
+(its repository's raw file, on `main`), which the plugin fetches and keeps for
+a day. (A file in this package's own directory is read too, for a catalogue
+declared beside the plugin.)
 
-An index is written once, and again when the site's range changes:
+A tree is written once, and again when the site's range changes, into the
+catalogue's package:
 
 ```shell
 # A site whose catalogue is OCC's: its category tree, and every 3D model its search has.
-python3 sap_commerce.py index ../svc-commerce-simpson-strong-tie/partcad.yaml strongtie_us
-# The same, for an index published elsewhere: name the file to write.
-python3 sap_commerce.py index <partcad.yaml> <repository> <its catalogs/index.json>
+python3 ../svc-commerce-sap/sap_commerce.py index partcad.yaml <repository> catalogs/<name>.json
 ```
 
-A site whose catalogue is not OCC's has a script of its own, in its package
-(SICK's `tools/sick_index.py`).
-
-The first places each product code in the category of its product's page -
-asked of `products/<code>`, else found by the site's product search as the
-product whose name has a model number that begins the code (`HDU` for
-`HDU2-SDS2.5`) - and puts what it cannot place in `other`. Both write a line per
-package and per part, so that a rebuilt index is a diff to read.
+That places each product code in the category of its product's page - asked
+of `products/<code>`, else found by the site's product search as the product
+whose name has a model number that begins the code (`HD` for `HD2-S1.5`, and
+not `HDE`) - puts what it cannot place in `other`, and writes a line per
+package and per part, so that a rebuilt tree is a diff to read. A site whose
+catalogue is not OCC's has a script of its own, in its package (SICK's
+`tools/sick_index.py`).
 
 ## Other sites
 
@@ -119,22 +118,21 @@ others turned automated requests away before saying what they run.
 
 ## Development
 
-The tests run `sap_commerce.py` the way PartCAD does, against sites made up in
-the shape strongtie.com's OCC API answers in, and ask it for nothing; they also
-hold every index in `catalogs/` to its shape. SICK's package tests the plugin
-the way SICK enriches it.
-They need PartCAD's `plugin_models`, which they find in an installed `partcad`,
-in `$PARTCAD_WRAPPERS`, or in a PartCAD checkout beside this one:
+The tests run `sap_commerce.py` the way PartCAD does, against two sites made
+up for them - one asked in OCC's syntax, answering a file per result, and one
+asked for the text, answering a product per result with its files - and ask
+nobody anything. Each catalogue's package tests the plugin as it enriches it,
+against its own site. They need PartCAD's `plugin_models`, which they find in
+an installed `partcad`, in `$PARTCAD_WRAPPERS`, or in a PartCAD checkout beside
+this one:
 
 ```shell
 $ pip install pytest pyyaml
 $ python -m pytest tests
-$ STRONGTIE_LIVE=1 python -m pytest tests   # and against strongtie.com
 ```
 
 ## License
 
-Apache License 2.0; see [LICENSE](LICENSE). The models are the manufacturers':
-nothing of theirs is in this repository but the names of their products and
-categories, in `catalogs/`, and the plugin fetches the models when a part is
-built.
+Apache License 2.0; see [LICENSE](LICENSE). Nothing of any manufacturer's is in
+this repository: the plugin fetches a catalogue's tree from the catalogue's
+package, and the models from the manufacturer's site, when they are asked for.

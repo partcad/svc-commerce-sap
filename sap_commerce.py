@@ -18,36 +18,40 @@ next as parameters, and is declared once, as //pub/svc/commerce/sap's
 is served this way, in this package or in another::
 
     repositories:
-      strongtie_us:
+      maker:
         type: enrich
         source: //pub/svc/commerce/sap:sap_commerce
         with:
-          api: https://api-ordering.strongtie.com/occ/v2/sstpim
-          modelSearch: "{api}/aggregatedSearch"
-          modelQuery: "v:{query} format:json page:{page} tab:drawing type:drawing"
-          index: catalogs/strongtie-us.json
+          api: https://api.example.com/occ/v2/shop
+          modelSearch: "{api}/cadSearch"
+          modelQuery: "q:{query} page:{page} format:json"
+          index: https://raw.githubusercontent.com/<owner>/<repository>/main/catalogs/index.json
           ...
 
 What it serves is a part per product code that has a 3D model, built from that
 model, and bought by what the site orders it by (``vendor``, ``sku``). The
 model is found by the site's own search of its CAD files (``modelSearch``,
 ``modelQuery``), asked for the code - in OCC's syntax with the ``modelFilter``
-facets (strongtie.com's drawing finder), or as it is (``modelSyntax: plain``:
-SICK's FactFinder search) - and read with the ``model*`` parameters: where in
-the answer the results are, which field names a result and how the product
-code and what it is ordered by are read from that name, and either which field
-of a result is its file's URL and which its format, or, for a result that is a
-product with several files (``modelFiles``), the same of each of its files.
+facets, or as it is (``modelSyntax: plain``) - and read with the ``model*``
+parameters: where in the answer the results are, which field names a result
+and how the product code and what it is ordered by are read from that name,
+and either which field of a result is its file's URL and which its format, or,
+for a result that is a product with several files (``modelFiles``), the same
+of each of its files.
 
 **A catalogue of thousands of products is a category tree, and it is kept in
-this package** (``index``, a file in ``catalogs/``): the site's categories that
-have products with 3D models, each such product in one of them only - the
-category the site itself files it under - with what it is ordered by, its page,
-and its model's files or formats. ``python3 sap_commerce.py index partcad.yaml
-<repository>`` writes it from OCC's category tree and the model search; a site
-whose catalogue is not OCC's has a script of its own (``tools/``). A child
-package is a category; listing one costs no request at all, and neither does a
-search, which is answered from the file. Naming a product asks the site, so
+the package of the catalogue** (``index``): the site's categories that have
+products with 3D models, each such product in one of them only - the category
+the site itself files it under - with what it is ordered by, its page, and its
+model's files or formats. This plugin runs in this package, where a file of the
+package that enriches it is not there to read, so that package publishes its
+index and names it by URL (its repository's raw file), which is fetched and
+kept for a day; a file in this package's directory is read too. ``python3
+sap_commerce.py index <partcad.yaml> <repository> <file>`` writes it from OCC's
+category tree and the model search; a site whose catalogue is not OCC's has a
+script of its own, in its package. A child package is a category; listing one
+costs no request at all, and neither does a search, which is answered from the
+index. Naming a product asks the site, so
 the files are always the site's own. Without an index the catalogue is flat:
 it lists nothing, and names and finds any product code the model search knows.
 
@@ -189,7 +193,7 @@ def natural(code):
 
 
 def model_numbers(name):
-    """The model numbers a product's name holds: 'Strong-Drive\u00ae SDWS\u2122 FRAMING Screw' -> SDWS, FRAMING.
+    """The model numbers a product's name holds: 'Brand\u00ae BRK\u2122 HEAVY Bracket' -> BRK, HEAVY.
 
     The whole name, without its marks and blanks, and every word of it that is
     capitals and digits - as 'HSUR/HSUL' is HSUR and HSUL, and 'MSSC-KW' MSSC.
@@ -204,7 +208,7 @@ def model_numbers(name):
 
 
 def begins(code, number):
-    """Whether a model number begins a product code: HDU begins HDU2-SDS2.5, and does not begin HDUE5."""
+    """Whether a model number begins a product code: HD begins HD2-S1.5, and does not begin HDE5."""
     return len(code) > len(number) and code.casefold().startswith(number.casefold()) and not code[len(number)].isalpha()
 
 
@@ -746,9 +750,9 @@ class Catalogue(pm.Site):
             answer = None
         if isinstance(answer, dict) and answer.get("url"):
             return answer.get("baseProduct") or answer.get("code"), answer
-        # A product the site files under another code (H2.5A is H25A_HTie), or
-        # a model of one size of a product the site sells as one (HDU2-SDS2.5
-        # of HDU, SDWS16300 of 'Strong-Drive SDWS FRAMING Screw'): the product
+        # A product the site files under another code (a code with a dot in it,
+        # under one without), or a model of one size of a product the site
+        # sells as one (HD2-S1.5 of HD, BRK300 of 'Brand BRK HEAVY Bracket'): the product
         # the site's search finds whose name has a model number that begins
         # the code - asked for the code, then for the letters it begins with.
         best, length = None, 0

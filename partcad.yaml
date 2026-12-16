@@ -4,9 +4,9 @@
 # catalogue served by SAP Commerce's OCC API with everything that differs from
 # one site to the next a parameter; it is declared here with no site, to be
 # enriched ('type: enrich') by each catalogue that is served this way, in the
-# package of the manufacturer: //pub/svc/commerce/simpson-strong-tie's 'us' and
-# //pub/svc/commerce/sick. A catalogue's category tree and its products are kept
-# in catalogs/ here, or published by its own package at a URL. See the README.
+# package of the manufacturer. This package holds nothing of any manufacturer:
+# a catalogue's category tree and its products are kept in the catalogue's own
+# package, which names them by the URL they are published at. See the README.
 name: //pub/svc/commerce/sap
 
 desc: |
@@ -27,16 +27,15 @@ docs:
   intro: |
     `sap_commerce` serves a catalogue from a site built on SAP Commerce: SAP
     Commerce's OCC API for a product, the site's own search of its CAD files
-    for its 3D model, and a category tree kept in the package (`catalogs/`)
-    for its categories and the products in them - each product in the one
-    category the site files it under, so that listing one asks the site
-    nothing. Everything that differs from one site to the next is a parameter:
-    declare an `enrich` of it.
+    for its 3D model, and a category tree for its categories and the products
+    in them - each product in the one category the site files it under, so
+    that listing one asks the site nothing. Everything that differs from one
+    site to the next is a parameter: declare an `enrich` of it.
 
-    Its enrichers are Simpson Strong-Tie's American range,
-    //pub/svc/commerce/simpson-strong-tie/us, whose tree is kept here, and
-    SICK's catalogue, //pub/svc/commerce/sick/products, whose tree SICK's
-    package publishes.
+    The tree is kept in the package of the catalogue, which names it by the
+    URL it is published at (its repository's raw file). Catalogues served
+    this way: //pub/svc/commerce/simpson-strong-tie/us and
+    //pub/svc/commerce/sick/products.
   usage: |
     ```yaml
     repositories:
