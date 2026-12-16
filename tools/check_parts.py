@@ -4,7 +4,7 @@
 #
 # Licensed under Apache License, Version 2.0.
 #
-"""Which parts of a catalogue PartCAD would not take as a part, and why: the catalogue's 'refused' list.
+"""Which parts of a catalogue PartCAD would not take as a part, and why - and which are assemblies.
 
     python3 tools/check_parts.py --root <dir> --into <file.json> <part>...
     python3 tools/check_parts.py --root <dir> --into <index.json> --index <index.json> \\
@@ -23,11 +23,21 @@ the catalogue leaves it out from then on. A part that could not be built for any
 other reason - a download that failed, a site that did not answer - is said, and
 not refused: that is no fact about the model.
 
+A part refused for being several solids is read again as an assembly: its model,
+a STEP or an IFC file, declared as a 'step' or 'ifc' assembly with ``bodies:
+parts`` in a package of its own, a part per component and per body. Where every
+part of that is one solid, the product is an assembly rather than refused, and
+goes into the ``assemblies`` object instead, as ``"<code>": {"checked": ...,
+"part": ..., "components": <how many parts>}`` - which the catalogue serves as
+an assembly. Where one is not, the product is refused, and the reason says
+which part and why. That needs a PartCAD that reads ``bodies``.
+
 With '--index', the parts are named from the index: every product of it, those
 '--codes' names, or '--sample' of them at random ('--seed'), each in the
 category the index files it under in '--package', the catalogue's package.
-Products the index refuses already are not checked again: the catalogue no
-longer serves them. To check one again, take it out of the list first.
+Products the index refuses, or serves as assemblies, already are not checked
+again: the catalogue no longer serves them as parts. To check one again, take it
+out of its list first.
 
 '--country' is the country PartCAD tells the plugins ($PC_COUNTRY), for a
 catalogue that serves some countries only. '@<file>' reads arguments from a
@@ -57,8 +67,8 @@ def names_from_index(index, package, codes=None, sample=None, seed=0):
     for path, entry in (index.get("packages") or {}).items():
         for code in entry.get("parts") or []:
             where.setdefault(code, path)
-    refused = index.get("refused") or {}
-    wanted = [c for c in (codes or sorted(where)) if c not in refused]
+    judged = set(index.get("refused") or {}) | set(index.get("assemblies") or {})
+    wanted = [c for c in (codes or sorted(where)) if c not in judged]
     missing = [c for c in wanted if c not in where]
     if missing:
         raise SystemExit("the index has no product %s" % ", ".join(missing))
@@ -92,6 +102,68 @@ def verdict(solidity, name, errors):
     return ("; ".join(reasons) or None), None
 
 
+# The assembly types that read a part type's file as an assembly, by the file's extension.
+ASSEMBLY_TYPES = {".step": "step", ".stp": "step", ".ifc": "ifc"}
+SEVERAL_SOLIDS = "solids, and a part is one"
+
+
+def leaves(assembly):
+    """The parts an assembly is made of, at any depth, each once."""
+    found = {}
+    for child in assembly.children:
+        item = child.item
+        if hasattr(item, "children"):
+            found.update({part.name: part for part in leaves(item)})
+        else:
+            found.setdefault(item.name, item)
+    return list(found.values())
+
+
+async def as_assembly(part, errors):
+    """(how many parts the model of 'part' is read as an assembly, or None; why it is no assembly, or None)."""
+    import shutil
+    import tempfile
+
+    source = getattr(part, "path", None) or (getattr(part, "config", None) or {}).get("path")
+    extension = os.path.splitext(source or "")[1].lower()
+    kind = ASSEMBLY_TYPES.get(extension)
+    if not source or not os.path.isfile(source):
+        return None, "no file of its model is there to read as an assembly"
+    if kind is None:
+        return None, "its model is %s, which no assembly reads" % (extension.lstrip(".").upper() or "a file")
+
+    import partcad
+
+    folder = tempfile.mkdtemp(prefix="check-assembly-")
+    try:
+        shutil.copy(source, os.path.join(folder, "product" + extension))
+        with open(os.path.join(folder, "partcad.yaml"), "w", encoding="utf-8") as f:
+            f.write(
+                "name: //check\nassemblies:\n  product:\n    type: %s\n    path: product%s\n    bodies: parts\n"
+                % (kind, extension)
+            )
+        ctx = partcad.init(folder)
+        assembly = ctx.get_assembly("//check:product")
+        if assembly is None:
+            return None, "read as an assembly, it could not be built"
+        try:
+            await assembly.get_wrapped(ctx)
+        except Exception as e:  # pylint: disable=broad-except
+            return None, "read as an assembly, it could not be built: %s" % e
+        parts = leaves(assembly)
+        if not parts:
+            return None, "read as an assembly, it holds no part"
+        for each in parts:
+            del errors[:]
+            solidity = await each.get_solidity_async(ctx)
+            why, failed = verdict(solidity, each.name, errors)
+            if why or failed:
+                return None, "read as an assembly, its part %s: %s" % (each.name.partition("/")[2], why or failed)
+        return len(parts), None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 async def check(ctx, name, errors):
     part = ctx.get_part(name)
     if part is None:
@@ -104,31 +176,47 @@ async def check(ctx, name, errors):
 
 
 async def check_all(ctx, names, errors, into):
-    """Check every part, one at a time - a site is asked for one model at a time - and keep the list as it grows."""
-    refused, unjudged = {}, 0
+    """Check every part, one at a time - a site is asked for one model at a time - and keep the lists as they grow."""
+    refused, assemblies, unjudged = {}, {}, 0
     for number, name in enumerate(names, 1):
         errors.messages = []
         why, failed = await check(ctx, name, errors.messages)
+        if why and SEVERAL_SOLIDS in why:
+            components, not_one = await as_assembly(ctx.get_part(name), errors.messages)
+            if components:
+                assemblies[code_of(name)] = {"checked": TODAY, "part": name, "components": components}
+                update(into, refused, assemblies)
+                print("[%d/%d] %s: an assembly of %d parts" % (number, len(names), name, components), flush=True)
+                continue
+            why = "%s; %s" % (why, not_one)
         if why:
             refused[code_of(name)] = {"reason": why, "checked": TODAY, "part": name}
-            update(into, refused)
+            update(into, refused, assemblies)
             print("[%d/%d] %s: refused: %s" % (number, len(names), name, why), flush=True)
         elif failed:
             unjudged += 1
             print("[%d/%d] %s: not judged: %s" % (number, len(names), name, failed), flush=True)
         else:
             print("[%d/%d] %s: a part" % (number, len(names), name), flush=True)
-    return refused, unjudged
+    return refused, assemblies, unjudged
 
 
-def update(path, refused):
-    """Add 'refused' to the 'refused' object of the JSON file at 'path', keeping the rest of it.
+def update(path, refused, assemblies=None):
+    """Add to the 'refused' and 'assemblies' objects of the JSON file at 'path', keeping the rest of it.
 
-    Written as every index is ('sap_commerce.write_index'): a line per entry.
+    A product is in one of the two: one found to be an assembly leaves the
+    refused, and the other way round. Written as every index is
+    ('sap_commerce.write_index'): a line per entry.
     """
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
     data.setdefault("refused", {}).update(refused)
+    for code in refused:
+        (data.get("assemblies") or {}).pop(code, None)
+    if assemblies:
+        data.setdefault("assemblies", {}).update(assemblies)
+        for code in assemblies:
+            data["refused"].pop(code, None)
     writer()(data, path)
 
 
@@ -176,10 +264,10 @@ def main(argv=None):
     errors = Errors()
     logging.getLogger().addHandler(errors)
     ctx = partcad.init(os.path.abspath(args.root))
-    refused, unjudged = asyncio.run(check_all(ctx, names, errors, args.into))
+    refused, assemblies, unjudged = asyncio.run(check_all(ctx, names, errors, args.into))
     print(
-        "%d checked: %d refused, %d not judged, %d parts"
-        % (len(names), len(refused), unjudged, len(names) - len(refused) - unjudged),
+        "%d checked: %d refused, %d assemblies, %d not judged, %d parts"
+        % (len(names), len(refused), len(assemblies), unjudged, len(names) - len(refused) - len(assemblies) - unjudged),
         file=sys.stderr,
     )
     return 0

@@ -69,6 +69,17 @@ refused with that reason. ``tools/check_parts.py`` builds products with
 PartCAD and adds the ones it refuses; ``python3 sap_commerce.py index`` keeps
 the list of the index it rebuilds. Take a product out once its model is right.
 
+**A product whose model is several bodies is an assembly**, where each of them
+is one solid: its model read as a 'step' (or 'ifc') assembly with ``bodies:
+parts``, a part per component and per body, and bought as one product by
+what the site orders it by (``vendor``, ``sku``). The index says which, under
+``assemblies``, each with when it was found, the part that was built and how
+many parts it is; ``tools/check_parts.py`` reads a product refused for being
+several solids that way and records it there when every part of it is one
+solid. Such a product is listed, found and named as an assembly, and naming
+it as a part says so. A PartCAD that does not know ``bodies`` reads the model
+as its file structures it: a part per component, each component whole.
+
 This script depends on nothing but PartCAD's 'plugin_models' toolkit.
 """
 
@@ -89,7 +100,8 @@ import plugin_models as pm
 #
 # v1: a part per product code with a 3D model; the category tree from 'index'.
 # v2: the products the index refuses are left out.
-CACHE_VERSION = 2
+# v3: the products the index says are assemblies are served as assemblies.
+CACHE_VERSION = 3
 # The shape of an index file, which a reader refuses when it is not this.
 INDEX_FORMAT = 1
 HOMEPAGE = "https://github.com/partcad/svc-commerce-sap"
@@ -431,6 +443,19 @@ class Catalogue(pm.Site):
         refused = self.refused()
         return [code for code in codes if code not in refused]
 
+    def assemblies(self):
+        """{product code: what the index says of it as an assembly}, from the index's 'assemblies'."""
+        refused = self.refused()
+        found = (self.index() or {}).get("assemblies") or {}
+        return {code: entry if isinstance(entry, dict) else {} for code, entry in found.items() if code not in refused}
+
+    def of_kind(self, codes, kind):
+        """'codes' that are served as 'kind': 'assembly' those the index says are, 'part' the others not refused."""
+        assemblies = self.assemblies()
+        if kind == "assembly":
+            return [code for code in codes if code in assemblies]
+        return [code for code in self.unrefused(codes) if code not in assemblies]
+
     def where(self):
         """{product code: the child package it is listed in}, from the index."""
         if self._where is None:
@@ -663,12 +688,12 @@ class Catalogue(pm.Site):
             )
         return [(self.settings.model_format, self.settings.formats[fmt])] if self.settings.model_format else []
 
-    def indexed(self, codes):
-        """{product code: part config} for codes of the index, a part per code with a file the preferences choose."""
+    def indexed(self, codes, kind="part"):
+        """{product code: config} for codes of the index of 'kind': a part, or an assembly, per code."""
         index = self.index() or {}
         parts, products = index.get("parts") or {}, index.get("products") or {}
         found = {}
-        for code in self.unrefused(codes):
+        for code in self.of_kind(codes, kind):
             known = parts.get(code)
             if not known:
                 continue
@@ -682,10 +707,49 @@ class Catalogue(pm.Site):
             url = known.get("page") or (products.get(known.get("product")) or {}).get("url")
             model = self.model_from(code, known.get("title"), url, files, known.get("sku"))
             try:
-                found[code] = self.part_config(model, self.choose(model))
+                if kind == "assembly":
+                    config = self.assembly_config(model, self.choose(model))
+                    if config is not None:
+                        found[code] = config
+                else:
+                    found[code] = self.part_config(model, self.choose(model))
             except pm.SiteError:
                 continue
         return found
+
+    # The part types whose file an assembly type of the same name reads as an
+    # assembly, a part per component and per body.
+    ASSEMBLY_TYPES = ("step", "ifc")
+    # What of a part's declaration an assembly's has too.
+    ASSEMBLY_KEYS = ("type", "path", "desc", "url", "vendor", "sku", "count_per_sku")
+
+    def assembly_config(self, model, file):
+        """The declaration of the assembly a product is, from its model's 'file'; None where no assembly reads it."""
+        config = self.part_config(model, file)
+        if config.get("type") not in self.ASSEMBLY_TYPES or "scale" in config:
+            return None
+        assembly = {key: config[key] for key in self.ASSEMBLY_KEYS if key in config}
+        assembly["bodies"] = "parts"
+        components = self.assemblies().get(model.id, {}).get("components")
+        assembly["desc"] = "%s: its 3D model, %s, as an assembly%s." % (
+            model.title or "%s %s" % (self.TITLE, model.id),
+            file.name,
+            " of %d parts" % components if components else "",
+        )
+        return assembly
+
+    def resolve_assembly(self, name, parameters):
+        """The declaration of the assembly 'name' is; NotFound for a product that is no assembly."""
+        code = (name or "").strip()
+        if parameters:
+            raise pm.SiteError("%s: an assembly of the catalogue takes no parameters, not %s" % (self.NAME, parameters))
+        if code not in self.assemblies():
+            raise pm.NotFound("%s: %s %s is no assembly" % (self.NAME, self.settings.title, name))
+        model = self.model(code)
+        config = self.assembly_config(model, self.choose(model))
+        if config is None:
+            raise pm.NotFound("%s: no file of %s %s is read as an assembly" % (self.NAME, self.settings.title, name))
+        return config
 
     def file(self, path):
         """The base64 content of 'files/<path>': a file of the model, or its best of a format the index named."""
@@ -698,16 +762,19 @@ class Catalogue(pm.Site):
                 return base64.b64encode(self.download(model, chosen)).decode("ascii")
         return super().file(path)
 
-    def find_in(self, text, limit, subfolder):
+    def find_in(self, text, limit, subfolder, kind="part"):
         """A search answered: from the index when there is one, else by the site's model search."""
         index = self.index()
         if index is None:
-            return self.find(text, limit)
+            return self.find(text, limit) if kind == "part" else {}
+        served = set(self.of_kind(list(index.get("parts") or {}), kind))
         wanted = text.casefold()
         words = wanted.split()
         prefix = subfolder + "/" if subfolder else ""
         hits = []
         for code, known in (index.get("parts") or {}).items():
+            if code not in served:
+                continue
             where = self.where().get(code, "")
             if subfolder and where != subfolder and not where.startswith(prefix):
                 continue
@@ -720,13 +787,14 @@ class Catalogue(pm.Site):
             else:
                 continue
             hits.append((rank, natural(code), code))
-        return self.indexed([code for _, _, code in sorted(hits)][:limit])
+        return self.indexed([code for _, _, code in sorted(hits)][:limit], kind)
 
     def meta_of(self, subfolder):
+        kinds = ["part", "assembly"] if self.assemblies() else ["part"]
         meta = {
             "manufacturable": False,
-            "objectKinds": ["part"],
-            "searchKinds": ["part"],
+            "objectKinds": kinds,
+            "searchKinds": kinds,
             # A search here answers for every package below: it is one search
             # of the catalogue, which a category only narrows.
             "searchScope": "tree",
@@ -747,7 +815,8 @@ class Catalogue(pm.Site):
             meta["desc"] = "%s's '%s': %d products with 3D models%s." % (
                 self.TITLE,
                 entry.get("name") or subfolder,
-                len(self.unrefused(entry.get("parts") or [])),
+                len(self.of_kind(entry.get("parts") or [], "part"))
+                + len(self.of_kind(entry.get("parts") or [], "assembly")),
                 ", in %d categories below" % len(entry.get("children") or []) if entry.get("children") else "",
             )
             page = self.page_of(entry.get("url"))
@@ -765,19 +834,28 @@ class Catalogue(pm.Site):
             return self.meta_of(subfolder)
         if what == "deps":
             return list(self.package(subfolder).get("children") or [])
+        kind = query.get("kind")
         if what == "search":
-            if query.get("kind") != "part" or not (query.get("text") or "").strip():
+            if kind not in ("part", "assembly") or not (query.get("text") or "").strip():
                 return {}
             limit = min(query.get("limit") or pm.DEFAULT_LIMIT, pm.MAX_LIMIT)
-            return self.find_in(query["text"].strip(), limit, subfolder)
+            return self.find_in(query["text"].strip(), limit, subfolder, kind)
         if what == "objects":
-            if query.get("kind") != "part":
+            if kind not in ("part", "assembly"):
                 return {}
-            return self.indexed(self.package(subfolder).get("parts") or [])
+            return self.indexed(self.package(subfolder).get("parts") or [], kind)
         if what == "object":
-            if query.get("kind") != "part":
+            name, parameters = str(query.get("name") or ""), dict(query.get("parameters") or {})
+            if kind == "assembly":
+                return self.resolve_assembly(name, parameters)
+            if kind != "part":
                 return None
-            return self.resolve(str(query.get("name") or ""), dict(query.get("parameters") or {}))
+            if name.strip() in self.assemblies():
+                raise pm.NotFound(
+                    "%s: %s %s is an assembly - its model is several bodies, each one solid: name it as one"
+                    % (self.NAME, self.settings.title, name)
+                )
+            return self.resolve(name, parameters)
         if what == "file":
             return self.file(query.get("path") or "")
         return None
@@ -1056,9 +1134,10 @@ def main(argv):
         previous = read_index(path) or {}
     except Misconfigured:
         previous = {}
-    if previous.get("refused"):
-        index["refused"] = previous["refused"]
-        print("%s: %d refused products kept" % (path, len(index["refused"])), file=sys.stderr)
+    for key, what in (("refused", "refused products"), ("assemblies", "products served as assemblies")):
+        if previous.get(key):
+            index[key] = previous[key]
+            print("%s: %d %s kept" % (path, len(index[key]), what), file=sys.stderr)
     write_index(index, path)
     print("%s: %d categories, %d parts" % (path, len(index["packages"]) - 1, len(index["parts"])), file=sys.stderr)
     return 0

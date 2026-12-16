@@ -384,10 +384,11 @@ def test_a_part_s_file(ask):
     assert content.startswith(b"ISO-10303-21;") and content.endswith(b"/BRK100.step")
 
 
-def test_the_plugin_says_who_it_is(ask, site):
+def test_the_plugin_says_who_it_is(ask, site, sap):
     ask("objects/part/BRK100")
     assert site.user_agents == {
-        "Mozilla/5.0 (compatible; PartCAD-maker/2; +https://github.com/partcad/svc-commerce-sap)"
+        "Mozilla/5.0 (compatible; PartCAD-maker/%d; +https://github.com/partcad/svc-commerce-sap)"
+        % sap["CACHE_VERSION"]
     }
 
 
@@ -421,6 +422,62 @@ def test_a_product_whose_model_is_no_part_is_left_out_and_said_why(refusing, sit
     assert site.requested == [INDEX_URL]
 
 
+ASSEMBLIES = {
+    "BRK200": {"checked": "2026-12-16", "part": "//pub/svc/commerce/maker/angles:BRK200", "components": 3},
+    # Its file is a mesh drawn at 25.4 times its numbers, which no assembly reads.
+    "ODD9": {"checked": "2026-12-16", "part": "//pub/svc/commerce/maker/other:ODD9", "components": 2},
+}
+
+
+@pytest.fixture
+def assembling(index, site, parameters):
+    site.files[INDEX_URL] = json.dumps(dict(index, assemblies=ASSEMBLIES)).encode("utf-8")
+    return asker(parameters)
+
+
+def test_a_catalogue_with_no_assemblies_says_it_holds_parts(ask):
+    assert ask("meta")["objectKinds"] == ["part"] and ask("objects/assembly", ANGLES) == {}
+
+
+def test_a_product_whose_model_is_several_bodies_is_an_assembly(assembling, site):
+    ask = assembling
+    assert ask("meta")["objectKinds"] == ["part", "assembly"] == ask("meta")["searchKinds"]
+    assert list(ask("objects/part", ANGLES)) == ["BRK100"]
+    (brk,) = ask("objects/assembly", ANGLES).values()
+    assert list(ask("objects/assembly", ANGLES)) == ["BRK200"]
+    assert brk["type"] == "step" and brk["bodies"] == "parts"
+    assert brk["vendor"] == "maker" and brk["sku"] == "BRK200" and brk["path"].startswith("BRK200/")
+    assert "parameters" not in brk
+    assert (
+        brk["desc"] == "Maker BRK200 - BRK Angle Bracket, 200 mm: its 3D model, BRK200.step, as an assembly of 3 parts."
+    )
+    assert ask("meta", ANGLES)["desc"].startswith("Maker's 'Angle Brackets': 2 products with 3D models")
+    # A mesh drawn at another scale is read by no assembly: neither part nor assembly.
+    assert "ODD9" not in ask("objects/assembly", "other") and "ODD9" not in ask("objects/part", "other")
+    assert list(ask("search/assembly?q=brk")) == ["BRK200"]
+    assert list(ask("search/part?q=brk")) == ["BRK100"]
+
+
+def test_an_assembly_is_named_as_one(assembling, site):
+    ask = assembling
+    named = ask("objects/assembly/BRK200")
+    assert named["type"] == "step" and named["bodies"] == "parts" and named["sku"] == "BRK200"
+    # Its file is served as a part's is.
+    assert base64.b64decode(ask("files/" + named["path"])).startswith(b"ISO-10303-21;")
+    assert ask("objects/part/BRK200") is None
+    assert "Maker BRK200 is an assembly - its model is several bodies" in pm.refusal()["message"]
+    assert ask("objects/assembly/BRK100") is None
+    assert "Maker BRK100 is no assembly" in pm.refusal()["message"]
+    assert ask("objects/assembly/BRK200;format=stl") is None
+    assert "takes no parameters" in pm.refusal()["message"]
+
+
+def test_what_is_refused_is_no_assembly_either(index, site, parameters):
+    site.files[INDEX_URL] = json.dumps(dict(index, assemblies=ASSEMBLIES, refused=REFUSED)).encode("utf-8")
+    ask = asker(parameters)
+    assert ask("objects/assembly", ANGLES) == {} and list(ask("objects/part", ANGLES)) == ["BRK100"]
+
+
 def test_rebuilding_the_index_keeps_what_was_refused(site, sap, tmp_path, capsys):
     import yaml
 
@@ -428,11 +485,13 @@ def test_rebuilding_the_index_keeps_what_was_refused(site, sap, tmp_path, capsys
     enrich = {"type": "enrich", "source": "//pub/svc/commerce/sap:sap_commerce", "with": OCC}
     config.write_text(yaml.safe_dump({"repositories": {"maker": enrich}}), encoding="utf-8")
     out = tmp_path / "maker.json"
-    out.write_text(json.dumps({"format": 1, "packages": {}, "parts": {}, "refused": REFUSED}), encoding="utf-8")
+    previous = {"format": 1, "packages": {}, "parts": {}, "refused": REFUSED, "assemblies": ASSEMBLIES}
+    out.write_text(json.dumps(previous), encoding="utf-8")
     assert sap["main"](["sap_commerce.py", "index", str(config), "maker", str(out)]) == 0
     written = json.loads(out.read_text(encoding="utf-8"))
-    assert written["refused"] == REFUSED and "BRK200" in written["parts"]
-    assert "2 refused products kept" in capsys.readouterr().err
+    assert written["refused"] == REFUSED and written["assemblies"] == ASSEMBLIES and "BRK200" in written["parts"]
+    err = capsys.readouterr().err
+    assert "2 refused products kept" in err and "2 products served as assemblies kept" in err
 
 
 def test_an_index_is_written_a_line_per_entry(index, sap, tmp_path):

@@ -145,6 +145,30 @@ download that failed - is said and not refused. A refused product is not
 served, so to check one again, take it out of the list first; take it out for
 good once the site's model is right.
 
+### Products whose model is several bodies: assemblies
+
+A model of several solids is not refused for that alone. Many manufacturers
+draw a product as several bodies - a sensor and its bracket, an encoder and its
+flange - and such a product is an **assembly**: its model read as a `step` (or
+`ifc`) assembly with `bodies: parts`, a part per component and per body, each
+held to being one solid on its own, and bought as one product by what the site
+orders it by (`vendor`, `sku`). `tools/check_parts.py` reads every product it
+refuses for being several solids that way, and where every part of it is one
+solid records it under the index's `assemblies` instead:
+
+```json
+"assemblies": {
+  "WL12-3P2431": {"checked": "2026-12-16", "components": 4, "part": "//pub/svc/commerce/sick/products/.../w12:WL12-3P2431"}
+}
+```
+
+The catalogue then lists, finds and names it as an assembly (`pc ide view
+//pub/svc/commerce/sick/products/...:WL12-3P2431` shows it, a part per body),
+and naming it as a part says what it is. Rebuilding the index keeps the list. It
+needs a PartCAD that reads `bodies` (partcad/partcad#1070); an older one reads
+the model as its file structures it, a part per component, each component
+whole.
+
 ## Other sites
 
 Of the manufacturers' sites looked at, two answer everything a catalogue needs

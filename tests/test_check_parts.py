@@ -122,14 +122,15 @@ def test_what_is_refused_is_added_to_the_list_and_the_rest_of_the_file_is_kept(t
     )
     names = ["//pub/m/angles:A2", "//pub/m/angles:A10", "//pub/m:ROOT1", "//pub/m:GONE"]
     errors = tool["Errors"]()
-    refused, unjudged = asyncio.run(tool["check_all"](ctx, names, errors, str(path)))
-    assert list(refused) == ["A2"] and unjudged == 2
+    refused, assemblies, unjudged = asyncio.run(tool["check_all"](ctx, names, errors, str(path)))
+    assert list(refused) == ["A2"] and assemblies == {} and unjudged == 2
 
     written = json.loads(path.read_text(encoding="utf-8"))
     assert written["parts"] == INDEX["parts"] and written["packages"] == INDEX["packages"]
     assert written["refused"]["S1"] == INDEX["refused"]["S1"]
+    # Read again as an assembly, which a part with no file cannot be.
     assert written["refused"]["A2"] == {
-        "reason": "its model is 2 solids, and a part is one",
+        "reason": "its model is 2 solids, and a part is one; no file of its model is there to read as an assembly",
         "checked": tool["TODAY"],
         "part": "//pub/m/angles:A2",
     }
@@ -138,7 +139,7 @@ def test_what_is_refused_is_added_to_the_list_and_the_rest_of_the_file_is_kept(t
     assert any(line.startswith('  "A2": {"checked": ') for line in lines)
 
     out = capsys.readouterr().out
-    assert "[1/4] //pub/m/angles:A2: refused: its model is 2 solids, and a part is one" in out
+    assert "[1/4] //pub/m/angles:A2: refused: its model is 2 solids, and a part is one; no file" in out
     assert "[2/4] //pub/m/angles:A10: a part" in out
     assert "[3/4] //pub/m:ROOT1: not judged: it could not be built: the site did not answer" in out
     assert "[4/4] //pub/m:GONE: not judged: PartCAD finds no such part" in out
@@ -151,3 +152,64 @@ def test_the_command_line_wants_parts_to_check(tool, capsys):
     with pytest.raises(SystemExit):
         tool["main"](["--root", ".", "--into", "x.json", "--index", "x.json"])
     assert "--index needs --package" in capsys.readouterr().err
+
+
+def test_a_product_of_several_solids_is_read_again_as_an_assembly(tool, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "index.json"
+    path.write_text(json.dumps(dict(INDEX, refused={})), encoding="utf-8")
+    ctx = Context(
+        {
+            "//pub/m/angles:A2": Part({"solids": 3, "problems": []}),
+            "//pub/m/angles:A10": Part({"solids": 2, "problems": []}),
+            "//pub/m:ROOT1": Part({"solids": 0, "problems": ["it holds no solid"]}),
+        }
+    )
+    read = []
+
+    async def as_assembly(part, errors):
+        read.append(part)
+        if part is ctx.parts["//pub/m/angles:A2"]:
+            return 3, None
+        return None, "read as an assembly, its part bracket_solid2: it holds no solid"
+
+    monkeypatch.setitem(tool["check_all"].__globals__, "as_assembly", as_assembly)
+    names = ["//pub/m/angles:A2", "//pub/m/angles:A10", "//pub/m:ROOT1"]
+    refused, assemblies, unjudged = asyncio.run(tool["check_all"](ctx, names, tool["Errors"](), str(path)))
+    # Read again only what was refused for being several solids.
+    assert read == [ctx.parts["//pub/m/angles:A2"], ctx.parts["//pub/m/angles:A10"]]
+    assert assemblies == {"A2": {"checked": tool["TODAY"], "part": "//pub/m/angles:A2", "components": 3}}
+    assert refused["A10"]["reason"] == (
+        "its model is 2 solids, and a part is one; read as an assembly, its part bracket_solid2: it holds no solid"
+    )
+    assert refused["ROOT1"]["reason"] == "it holds no solid"
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["assemblies"] == assemblies and set(written["refused"]) == {"A10", "ROOT1"}
+    assert "[1/3] //pub/m/angles:A2: an assembly of 3 parts" in capsys.readouterr().out
+
+
+def test_a_product_is_in_one_list_or_the_other(tool, tmp_path):
+    path = tmp_path / "index.json"
+    entry = {"checked": "2026-12-16", "part": "//pub/m/angles:A2"}
+    path.write_text(json.dumps({"format": 1, "refused": {"A2": dict(entry, reason="2 solids")}}), encoding="utf-8")
+    tool["update"](str(path), {}, {"A2": dict(entry, components=2)})
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["refused"] == {} and written["assemblies"]["A2"]["components"] == 2
+    tool["update"](str(path), {"A2": dict(entry, reason="it holds no solid")})
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["assemblies"] == {} and written["refused"]["A2"]["reason"] == "it holds no solid"
+
+
+def test_what_no_assembly_reads_stays_refused(tool, tmp_path):
+    mesh = tmp_path / "bracket.stl"
+    mesh.write_text("solid bracket\nendsolid bracket\n")
+
+    class Mesh:
+        path = str(mesh)
+        config = {}
+
+    assert asyncio.run(tool["as_assembly"](Mesh(), [])) == (None, "its model is STL, which no assembly reads")
+
+
+def test_products_served_as_assemblies_are_not_named_again(tool):
+    index = dict(INDEX, assemblies={"A2": {"components": 3}})
+    assert tool["names_from_index"](index, "//pub/m") == ["//pub/m/angles:A10", "//pub/m:ROOT1"]
