@@ -24,13 +24,14 @@ other reason - a download that failed, a site that did not answer - is said, and
 not refused: that is no fact about the model.
 
 A part refused for being several solids is read again as an assembly: its model,
-a STEP or an IFC file, declared as a 'step' or 'ifc' assembly with ``bodies:
-parts`` in a package of its own, a part per component and per body. Where every
+a STEP or an IFC file, declared as a 'step' assembly, or an 'ifc' one with
+``bodies: parts``, in a package of its own, a part per component and per body. Where every
 part of that is one solid, the product is an assembly rather than refused, and
 goes into the ``assemblies`` object instead, as ``"<code>": {"checked": ...,
 "part": ..., "components": <how many parts>}`` - which the catalogue serves as
 an assembly. Where one is not, the product is refused, and the reason says
-which part and why. That needs a PartCAD that reads ``bodies``.
+which part and why. That needs a PartCAD that makes a STEP product of several
+solids a part per solid, and reads an IFC assembly's ``bodies``.
 
 With '--index', the parts are named from the index: every product of it, those
 '--codes' names, or '--sample' of them at random ('--seed'), each in the
@@ -139,8 +140,8 @@ async def as_assembly(part, errors):
         shutil.copy(source, os.path.join(folder, "product" + extension))
         with open(os.path.join(folder, "partcad.yaml"), "w", encoding="utf-8") as f:
             f.write(
-                "name: //check\nassemblies:\n  product:\n    type: %s\n    path: product%s\n    bodies: parts\n"
-                % (kind, extension)
+                "name: //check\nassemblies:\n  product:\n    type: %s\n    path: product%s\n%s"
+                % (kind, extension, "    bodies: parts\n" if kind == "ifc" else "")
             )
         ctx = partcad.init(folder)
         assembly = ctx.get_assembly("//check:product")

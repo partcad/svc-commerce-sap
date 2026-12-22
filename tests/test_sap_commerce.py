@@ -445,7 +445,8 @@ def test_a_product_whose_model_is_several_bodies_is_an_assembly(assembling, site
     assert list(ask("objects/part", ANGLES)) == ["BRK100"]
     (brk,) = ask("objects/assembly", ANGLES).values()
     assert list(ask("objects/assembly", ANGLES)) == ["BRK200"]
-    assert brk["type"] == "step" and brk["bodies"] == "parts"
+    # A 'step' assembly makes a part per body of itself; 'bodies' is an 'ifc' assembly's to say.
+    assert brk["type"] == "step" and "bodies" not in brk
     assert brk["vendor"] == "maker" and brk["sku"] == "BRK200" and brk["path"].startswith("BRK200/")
     assert "parameters" not in brk
     assert (
@@ -461,7 +462,7 @@ def test_a_product_whose_model_is_several_bodies_is_an_assembly(assembling, site
 def test_an_assembly_is_named_as_one(assembling, site):
     ask = assembling
     named = ask("objects/assembly/BRK200")
-    assert named["type"] == "step" and named["bodies"] == "parts" and named["sku"] == "BRK200"
+    assert named["type"] == "step" and "bodies" not in named and named["sku"] == "BRK200"
     # Its file is served as a part's is.
     assert base64.b64decode(ask("files/" + named["path"])).startswith(b"ISO-10303-21;")
     assert ask("objects/part/BRK200") is None
@@ -622,3 +623,13 @@ def test_caps_and_the_command_line(sap, capsys):
     assert runpy.run_path(str(SCRIPT), init_globals={"request": request}, run_name="caps")["output"] == {}
     assert sap["main"](["sap_commerce.py"]) == 2
     assert "index <partcad.yaml> <repository> [<file>]" in capsys.readouterr().err
+
+
+def test_an_ifc_model_of_several_bodies_is_an_ifc_assembly_that_says_so(site, sap, parameters):
+    """An 'ifc' assembly makes a part per element unless it says 'bodies: parts'; a 'step' one needs no saying."""
+    params = dict(parameters, modelFormats="ifc:IFC " + parameters["modelFormats"])
+    site.results = [result("BRK200", "IFC") if each == result("BRK200", "STEP") else each for each in site.results]
+    built = sap["Catalogue"]({}, sap["Settings"](params)).build_index(log=lambda line: None)
+    site.files[INDEX_URL] = json.dumps(dict(built, assemblies=ASSEMBLIES)).encode("utf-8")
+    named = asker(params)("objects/assembly/BRK200")
+    assert named["type"] == "ifc" and named["bodies"] == "parts" and named["path"].endswith(".ifc")
