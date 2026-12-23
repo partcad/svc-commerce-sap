@@ -70,9 +70,8 @@ PartCAD and adds the ones it refuses; ``python3 sap_commerce.py index`` keeps
 the list of the index it rebuilds. Take a product out once its model is right.
 
 **A product whose model is several bodies is an assembly**, where each of them
-is one solid: its model read as a 'step' assembly, which makes a part per
-component and per body, or an 'ifc' one with ``bodies: parts``, a part per
-element and per body; and bought as one product by what the site orders it by
+is one solid: its model read as a 'step' or an 'ifc' assembly, which makes a
+part per component (or element) and per body; and bought as one product by what the site orders it by
 (``vendor``, ``sku``). The index says which, under ``assemblies``, each with
 when it was found, the part that was built and how many parts it is;
 ``tools/check_parts.py`` reads a product refused for being several solids that
@@ -103,7 +102,8 @@ import plugin_models as pm
 # v2: the products the index refuses are left out.
 # v3: the products the index says are assemblies are served as assemblies.
 # v4: a 'step' assembly says nothing of 'bodies', which only an 'ifc' one reads.
-CACHE_VERSION = 4
+# v5: nor does an 'ifc' one: PartCAD reads either one way (0.10.125).
+CACHE_VERSION = 5
 # The shape of an index file, which a reader refuses when it is not this.
 INDEX_FORMAT = 1
 HOMEPAGE = "https://github.com/partcad/svc-commerce-sap"
@@ -720,10 +720,8 @@ class Catalogue(pm.Site):
         return found
 
     # The part types whose file an assembly type of the same name reads as an
-    # assembly, a part per component and per body: a 'step' one always, an
-    # 'ifc' one where it says 'bodies: parts' (BODIES_TYPES).
+    # assembly, a part per component (or element) and per body.
     ASSEMBLY_TYPES = ("step", "ifc")
-    BODIES_TYPES = ("ifc",)
     # What of a part's declaration an assembly's has too.
     ASSEMBLY_KEYS = ("type", "path", "desc", "url", "vendor", "sku", "count_per_sku")
 
@@ -733,8 +731,6 @@ class Catalogue(pm.Site):
         if config.get("type") not in self.ASSEMBLY_TYPES or "scale" in config:
             return None
         assembly = {key: config[key] for key in self.ASSEMBLY_KEYS if key in config}
-        if config["type"] in self.BODIES_TYPES:
-            assembly["bodies"] = "parts"
         components = self.assemblies().get(model.id, {}).get("components")
         assembly["desc"] = "%s: its 3D model, %s, as an assembly%s." % (
             model.title or "%s %s" % (self.TITLE, model.id),

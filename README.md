@@ -149,9 +149,9 @@ good once the site's model is right.
 
 A model of several solids is not refused for that alone. Many manufacturers
 draw a product as several bodies - a sensor and its bracket, an encoder and its
-flange - and such a product is an **assembly**: its model read as a `step`
-assembly, which makes a part per component and per body, or an `ifc` one with
-`bodies: parts`, each part held to being one solid on its own, and bought as one product by what the site
+flange - and such a product is an **assembly**: its model read as a `step` or
+an `ifc` assembly, which makes a part per component (or element) and per body,
+each part held to being one solid on its own, and bought as one product by what the site
 orders it by (`vendor`, `sku`). `tools/check_parts.py` reads every product it
 refuses for being several solids that way, and where every part of it is one
 solid records it under the index's `assemblies` instead:

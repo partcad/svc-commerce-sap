@@ -445,7 +445,7 @@ def test_a_product_whose_model_is_several_bodies_is_an_assembly(assembling, site
     assert list(ask("objects/part", ANGLES)) == ["BRK100"]
     (brk,) = ask("objects/assembly", ANGLES).values()
     assert list(ask("objects/assembly", ANGLES)) == ["BRK200"]
-    # A 'step' assembly makes a part per body of itself; 'bodies' is an 'ifc' assembly's to say.
+    # A 'step' assembly makes a part per body of itself: there is nothing to say.
     assert brk["type"] == "step" and "bodies" not in brk
     assert brk["vendor"] == "maker" and brk["sku"] == "BRK200" and brk["path"].startswith("BRK200/")
     assert "parameters" not in brk
@@ -625,11 +625,11 @@ def test_caps_and_the_command_line(sap, capsys):
     assert "index <partcad.yaml> <repository> [<file>]" in capsys.readouterr().err
 
 
-def test_an_ifc_model_of_several_bodies_is_an_ifc_assembly_that_says_so(site, sap, parameters):
-    """An 'ifc' assembly makes a part per element unless it says 'bodies: parts'; a 'step' one needs no saying."""
+def test_an_ifc_model_of_several_bodies_is_an_ifc_assembly(site, sap, parameters):
+    """An 'ifc' assembly makes a part per element and per body, as a 'step' one does: neither says anything of it."""
     params = dict(parameters, modelFormats="ifc:IFC " + parameters["modelFormats"])
     site.results = [result("BRK200", "IFC") if each == result("BRK200", "STEP") else each for each in site.results]
     built = sap["Catalogue"]({}, sap["Settings"](params)).build_index(log=lambda line: None)
     site.files[INDEX_URL] = json.dumps(dict(built, assemblies=ASSEMBLIES)).encode("utf-8")
     named = asker(params)("objects/assembly/BRK200")
-    assert named["type"] == "ifc" and named["bodies"] == "parts" and named["path"].endswith(".ifc")
+    assert named["type"] == "ifc" and "bodies" not in named and named["path"].endswith(".ifc")
