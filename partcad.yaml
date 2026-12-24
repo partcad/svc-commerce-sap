@@ -16,8 +16,13 @@ desc: |
   site, as //pub/svc/commerce/simpson-strong-tie and //pub/svc/commerce/sick do.
 url: https://github.com/partcad/svc-commerce-sap
 
-# The first PartCAD whose model-site toolkit, 'plugin_models', serves IFC files.
-partcad: ">=0.10.97"
+# The first PartCAD that reads a product's model of several bodies as the
+# assembly this catalogue serves it as: a 'step' or an 'ifc' assembly that
+# makes a part per component (or element) and per body, with nothing to say of
+# it. An older one would serve an 'ifc' element of several bodies as one part
+# of them all, and does not know an 'ifc' or a 'step' assembly's sub-assembly
+# as a part.
+partcad: ">=0.10.125"
 
 # A product is bought, not made: its part names the vendor and what it is
 # ordered by, and its geometry is the manufacturer's model.
